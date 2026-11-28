@@ -42,3 +42,10 @@ V4.1 UPDATE
 - Improved Supabase library loading: tries jsDelivr, then unpkg.
 - Displays a more useful setup error if both CDNs fail.
 - Existing IndexedDB database name and schema are unchanged.
+
+
+V4.2 — Remember this device
+- Optional opt-in stores the non-extractable Web Crypto AES-GCM key in this browser's IndexedDB.
+- On later visits, the app verifies the remembered key against the cloud verification record before enabling sync.
+- Use “Forget this device” to remove the locally stored key. This does not delete cloud or journal entries.
+- Remembered keys are accessible to scripts running in this browser profile; use only on a device/browser profile you control and protect.

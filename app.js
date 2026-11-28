@@ -1,7 +1,8 @@
 const DB_NAME = "personal-message-journal";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE = "entries";
 const TOMBSTONES = "tombstones";
+const DEVICE_KEYS = "deviceKeys";
 const messagesEl = document.getElementById("messages");
 const input = document.getElementById("messageInput");
 const composer = document.getElementById("composer");
@@ -28,6 +29,9 @@ function openDatabase() {
       }
       if (!database.objectStoreNames.contains(TOMBSTONES)) {
         database.createObjectStore(TOMBSTONES, { keyPath: "id" });
+      }
+      if (!database.objectStoreNames.contains(DEVICE_KEYS)) {
+        database.createObjectStore(DEVICE_KEYS, { keyPath: "userId" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -360,7 +364,9 @@ const cloudEls = {
   vaultStatus: document.getElementById("vaultStatus"),
   message: document.getElementById("cloudMessage"),
   unlock: document.getElementById("unlockVault"),
-  sync: document.getElementById("syncNow")
+  sync: document.getElementById("syncNow"),
+  remember: document.getElementById("rememberDevice"),
+  forget: document.getElementById("forgetDevice")
 };
 
 function cloudMessage(message) { cloudEls.message.textContent = message; }
@@ -416,14 +422,21 @@ async function initSupabase() {
     if (error) throw error;
     currentUser = data.session?.user || null;
     updateAuthUI();
-    supabase.auth.onAuthStateChange((_event, session) => {
+    supabase.auth.onAuthStateChange(async (_event, session) => {
+      // getSession() above handles the initial session; avoid racing a second restore.
+      if (_event === "INITIAL_SESSION") return;
       currentUser = session?.user || null;
       encryptionKey = null; vaultSalt = null; cloudReady = false;
       updateAuthUI();
-      if (currentUser) cloudMessage("Signed in. Set up or unlock your encryption passphrase to continue.");
-      else cloudMessage("You are signed out. Your local journal is still available on this device.");
+      if (currentUser) {
+        cloudMessage("Signed in. Checking this device for a remembered encryption key…");
+        await restoreRememberedKey();
+      } else cloudMessage("You are signed out. Your local journal is still available on this device.");
     });
-    if (currentUser) cloudMessage("Signed in. Set up or unlock encryption to enable sync.");
+    if (currentUser) {
+      cloudMessage("Signed in. Checking this device for a remembered encryption key…");
+      await restoreRememberedKey();
+    }
   } catch (error) {
     console.error("Supabase initialisation:", error);
     cloudMessage(`Cloud setup failed: ${error.message || error}. Your local journal still works. If the message mentions a CDN, the browser or network may be blocking that library.`);
@@ -456,6 +469,69 @@ async function signIn() {
   if (error) { cloudMessage(error.message); return; }
   currentUser = data.user; updateAuthUI();
   cloudMessage("Signed in. Set up or unlock your encryption passphrase to continue.");
+}
+
+function deviceKeyTransaction(mode, userId, value) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DEVICE_KEYS, mode);
+    const store = tx.objectStore(DEVICE_KEYS);
+    let request;
+    if (mode === "readonly") request = store.get(userId);
+    else if (value === null) request = store.delete(userId);
+    else request = store.put({ userId, key: value, savedAt: Date.now() });
+    tx.oncomplete = () => resolve(request?.result || null);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("Device-key storage was interrupted."));
+  });
+}
+
+async function rememberCurrentKey() {
+  if (!currentUser || !encryptionKey) return;
+  if (cloudEls.remember.checked) {
+    await deviceKeyTransaction("readwrite", currentUser.id, encryptionKey);
+    cloudMessage("Encryption unlocked. This device will remember it for future visits.");
+  } else {
+    await deviceKeyTransaction("readwrite", currentUser.id, null);
+    cloudMessage("Encryption unlocked for this session only. This device will not remember the key.");
+  }
+  cloudEls.forget.hidden = !cloudEls.remember.checked;
+}
+
+async function restoreRememberedKey() {
+  if (!currentUser || !db) return;
+  try {
+    const saved = await deviceKeyTransaction("readonly", currentUser.id);
+    if (!saved?.key) {
+      cloudEls.remember.checked = false;
+      cloudEls.forget.hidden = true;
+      setVaultState("Encryption is locked on this device.", false);
+      cloudMessage("Signed in. Enter your encryption passphrase to unlock this device.");
+      return;
+    }
+    // Verify the locally stored, non-extractable CryptoKey against the cloud vault check.
+    const { data: checkRow, error } = await supabase.from("journal_entries")
+      .select("ciphertext,iv").eq("user_id", currentUser.id)
+      .eq("entry_id", VAULT_CHECK_ID).maybeSingle();
+    if (error) throw error;
+    if (!checkRow) throw new Error("The cloud encryption verification record is missing.");
+    encryptionKey = saved.key;
+    const verified = await decryptPayload(checkRow.ciphertext, checkRow.iv);
+    if (verified?.check !== "personal-message-journal-vault-v1") throw new Error("The remembered key did not pass verification.");
+    const { data: vault, error: vaultError } = await supabase.from("journal_vault")
+      .select("encryption_salt").eq("user_id", currentUser.id).maybeSingle();
+    if (vaultError) throw vaultError;
+    if (!vault) throw new Error("The cloud encryption vault is missing.");
+    vaultSalt = base64ToBytes(vault.encryption_salt);
+    cloudReady = true;
+    cloudEls.remember.checked = true;
+    cloudEls.forget.hidden = false;
+    setVaultState("Encryption remembered and unlocked on this device.", true);
+    cloudMessage("This device is unlocked. You can sync whenever you're ready.");
+  } catch (error) {
+    encryptionKey = null; vaultSalt = null; cloudReady = false;
+    setVaultState("Encryption is locked on this device.", false);
+    cloudMessage(`Could not restore the remembered key: ${error.message || error}. Enter your passphrase to unlock manually.`);
+  }
 }
 
 function bytesToBase64(bytes) {
@@ -526,8 +602,11 @@ async function unlockVault() {
     }
     cloudEls.passphrase.value = ""; cloudEls.confirm.value = ""; cloudEls.confirmWrap.hidden = true;
     cloudReady = true;
-    setVaultState("Encryption unlocked on this device. You can now sync.", true);
-    cloudMessage("Encryption is ready. Sync only when you are ready; the first sync will merge local and cloud entries.");
+    await rememberCurrentKey();
+    setVaultState(cloudEls.remember.checked ? "Encryption remembered and unlocked on this device." : "Encryption unlocked for this session.", true);
+    cloudMessage(cloudEls.remember.checked
+      ? "Encryption is ready and this device will remember it. Sync only when you are ready."
+      : "Encryption is ready for this session. Sync only when you are ready; the first sync will merge local and cloud entries.");
   } catch (error) {
     console.error(error);
     cloudMessage(error.message || "Could not unlock encryption.");
@@ -625,6 +704,25 @@ document.getElementById("signOut").addEventListener("click", async () => {
 });
 cloudEls.unlock.addEventListener("click", unlockVault);
 cloudEls.sync.addEventListener("click", syncNow);
+cloudEls.remember.addEventListener("change", async () => {
+  if (!currentUser) return;
+  if (encryptionKey && cloudReady) {
+    try { await rememberCurrentKey(); }
+    catch (error) {
+      cloudEls.remember.checked = false;
+      cloudMessage(`Could not update this device's remembered-key setting: ${error.message || error}`);
+    }
+  }
+});
+cloudEls.forget.addEventListener("click", async () => {
+  if (!currentUser) return;
+  try {
+    await deviceKeyTransaction("readwrite", currentUser.id, null);
+    cloudEls.remember.checked = false;
+    cloudEls.forget.hidden = true;
+    cloudMessage("The remembered key has been removed from this device. Your cloud journal and local entries are unchanged.");
+  } catch (error) { cloudMessage(`Could not forget this device: ${error.message || error}`); }
+});
 
 (async function init() {
   try {

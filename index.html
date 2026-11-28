@@ -35,6 +35,8 @@
             <label>Encryption passphrase <input id="vaultPassphrase" type="password" autocomplete="new-password" placeholder="Use the same passphrase on every device"></label>
             <label id="confirmPassphraseWrap">Confirm passphrase <input id="vaultPassphraseConfirm" type="password" autocomplete="new-password" placeholder="Enter it again for first-time setup"></label>
             <div class="cloud-buttons"><button id="unlockVault" class="button primary" type="button">Set up / unlock encryption</button><button id="syncNow" class="button secondary" type="button" disabled>Sync now</button></div>
+            <label class="remember-device-option"><input id="rememberDevice" type="checkbox"> Remember this device (keep the encryption key in this browser)</label>
+            <button id="forgetDevice" class="text-button" type="button" hidden>Forget this device</button>
           </div>
           <p id="vaultStatus" class="cloud-status">Encryption is locked.</p>
         </div>
