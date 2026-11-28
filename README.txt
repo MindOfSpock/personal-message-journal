@@ -43,3 +43,16 @@ NEXT DEVELOPMENT STAGE
 2. Add a proper icon and install flow.
 3. Add secure account-based cloud synchronisation so the same journal appears on Android
    and desktop.
+
+
+VERSION 3 UPDATE
+- Adds a "Copy today" button.
+- Copied entries now appear on one line each: HH:MM:SS followed by the entry text.
+- Date heading format is:
+  dd-mm-yyyy
+  Month YYYY Weekday
+- Includes 192x192 and 512x512 PNG app icons and an updated PWA manifest.
+- Upload the CONTENTS of this folder to the ROOT of the existing GitHub Pages
+  repository, replacing files when prompted. Keep the repository and URL unchanged.
+- Existing journal entries remain in each browser's local IndexedDB storage.
+  This update does not upload, erase, or synchronise journal entries.

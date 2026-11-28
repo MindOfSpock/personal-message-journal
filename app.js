@@ -65,7 +65,9 @@ function dateNumeric(date) {
   return `${pad(date.getDate())}-${pad(date.getMonth()+1)}-${date.getFullYear()}`;
 }
 function dateReadable(date) {
-  return new Intl.DateTimeFormat("en-US", { weekday:"long", month:"long", year:"numeric" }).format(date);
+  const monthYear = new Intl.DateTimeFormat("en-US", { month:"long", year:"numeric" }).format(date);
+  const weekday = new Intl.DateTimeFormat("en-US", { weekday:"long" }).format(date);
+  return `${monthYear} ${weekday}`;
 }
 function timeString(date) {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
@@ -184,7 +186,7 @@ function copiedText() {
   }
   return [...groups.values()].map(group => {
     const heading = `${dateNumeric(group.date)}\n${dateReadable(group.date)}`;
-    const body = group.entries.map(entry => `${timeString(new Date(entry.createdAt))}\n${entry.text}`).join("\n\n");
+    const body = group.entries.map(entry => `${timeString(new Date(entry.createdAt))} ${entry.text}`).join("\n");
     return `${heading}\n\n${body}`;
   }).join("\n\n\n");
 }
@@ -210,6 +212,14 @@ async function copyAll() {
   showToast(ok ? "All entries copied." : "Copy was blocked by the browser.");
 }
 
+async function copyToday() {
+  const today = dateKey(new Date());
+  const selected = entries.filter(entry => dateKey(new Date(entry.createdAt)) === today);
+  if (!selected.length) { showToast("There are no entries from today to copy."); return; }
+  const ok = await writeClipboard(copyTextForSelection(selected));
+  showToast(ok ? `${selected.length} ${selected.length === 1 ? "entry" : "entries"} from today copied.` : "Copy was blocked by the browser.");
+}
+
 function inputDate(date) {
   return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
 }
@@ -225,8 +235,8 @@ function copyTextForSelection(selected) {
   return [...groups.values()].map(group => {
     const heading = `${dateNumeric(group.date)}\n${dateReadable(group.date)}`;
     const body = group.entries.map(entry =>
-      `${timeString(new Date(entry.createdAt))}\n${entry.text}`
-    ).join("\n\n");
+      `${timeString(new Date(entry.createdAt))} ${entry.text}`
+    ).join("\n");
     return `${heading}\n\n${body}`;
   }).join("\n\n\n");
 }
@@ -307,6 +317,7 @@ clearSearch.addEventListener("click", () => {
   render();
 });
 document.getElementById("copyAll").addEventListener("click", copyAll);
+document.getElementById("copyToday").addEventListener("click", copyToday);
 document.getElementById("copyByDate").addEventListener("click", openDatePanel);
 document.getElementById("closeDatePanel").addEventListener("click", () => { datePanel.hidden = true; });
 document.getElementById("copyDateRange").addEventListener("click", copyDateRange);
