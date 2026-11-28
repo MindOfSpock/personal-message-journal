@@ -1,0 +1,10 @@
+{
+  "name": "Personal Message Journal",
+  "short_name": "Journal",
+  "description": "A private, timestamped personal message journal.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f6f3ed",
+  "theme_color": "#f6f3ed",
+  "icons": []
+}
