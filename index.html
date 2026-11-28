@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f3ed">
+  <title>Journal</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div><div class="eyebrow">YOUR PRIVATE SPACE</div><h1>Journal</h1></div>
+      <div class="top-actions">
+        <button id="copyAll" class="button secondary" title="Copy all entries">Copy all</button>
+        <button id="copyToday" class="button secondary" title="Copy today's entries">Copy today</button>
+        <button id="copyByDate" class="button secondary" title="Copy entries by date">By date</button>
+        <button id="exportTxt" class="icon-button" title="Export as text" aria-label="Export as text">↓</button>
+      </div>
+    </header>
+
+    <details class="cloud-panel" id="cloudPanel">
+      <summary><span>Cloud sync</span><span id="cloudSummaryStatus">Not connected</span></summary>
+      <div class="cloud-content">
+        <p class="privacy-note">Your journal stays on this device unless you sign in, unlock encryption, and choose Sync. Entries are encrypted on this device before upload. Your encryption passphrase is never sent to Supabase.</p>
+        <div id="authSignedOut" class="auth-grid">
+          <label>Email <input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com"></label>
+          <label>Password <input id="authPassword" type="password" autocomplete="current-password" placeholder="Account password"></label>
+          <div class="cloud-buttons"><button id="signUp" class="button secondary" type="button">Create account</button><button id="signIn" class="button primary" type="button">Sign in</button></div>
+        </div>
+        <div id="authSignedIn" hidden>
+          <div class="signed-in-line">Signed in as <strong id="signedInEmail"></strong> <button id="signOut" class="text-button" type="button">Sign out</button></div>
+          <div class="auth-grid passphrase-grid">
+            <label>Encryption passphrase <input id="vaultPassphrase" type="password" autocomplete="new-password" placeholder="Use the same passphrase on every device"></label>
+            <label id="confirmPassphraseWrap">Confirm passphrase <input id="vaultPassphraseConfirm" type="password" autocomplete="new-password" placeholder="Enter it again for first-time setup"></label>
+            <div class="cloud-buttons"><button id="unlockVault" class="button primary" type="button">Set up / unlock encryption</button><button id="syncNow" class="button secondary" type="button" disabled>Sync now</button></div>
+          </div>
+          <p id="vaultStatus" class="cloud-status">Encryption is locked.</p>
+        </div>
+        <p id="cloudMessage" class="cloud-message" role="status" aria-live="polite">Sign in to enable encrypted cloud sync.</p>
+        <p class="important-note"><strong>Keep your encryption passphrase safe.</strong> If you lose it, neither this app nor Supabase can recover the encrypted journal. Use Copy all or Export TXT regularly as a readable backup.</p>
+      </div>
+    </details>
+
+    <section class="toolbar" aria-label="Journal tools">
+      <label class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search your entries…" autocomplete="off"></label>
+      <button id="clearSearch" class="text-button" hidden>Clear</button>
+    </section>
+
+    <section id="datePanel" class="date-panel" hidden aria-label="Copy entries by date">
+      <div class="date-panel-heading"><div><strong>Copy entries by date</strong><p>Choose one day or a date range. Both dates are included.</p></div><button id="closeDatePanel" class="close-button" type="button" aria-label="Close">×</button></div>
+      <div class="date-fields"><label>From <input id="dateFrom" type="date"></label><label>To <input id="dateTo" type="date"></label></div>
+      <div class="date-panel-actions"><button id="copyDateRange" class="button primary" type="button">Copy selected entries</button><span id="dateRangeStatus" class="date-range-status"></span></div>
+    </section>
+    <section id="messages" class="messages" aria-live="polite"><div class="empty-state"><div class="empty-mark">✳</div><h2>Your journal starts here.</h2><p>Write a thought, record what happened, or leave yourself a note.</p></div></section>
+    <form id="composer" class="composer"><textarea id="messageInput" rows="1" placeholder="Write a message…" aria-label="Write a message"></textarea><button id="sendButton" type="submit" aria-label="Send message" title="Send">↑</button><div class="composer-hint">Enter to send · Shift + Enter for a new line</div></form>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <footer>Stored on this device · Cloud sync is optional · No sender names</footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

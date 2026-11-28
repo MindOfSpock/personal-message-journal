@@ -1,0 +1,619 @@
+const DB_NAME = "personal-message-journal";
+const DB_VERSION = 2;
+const STORE = "entries";
+const TOMBSTONES = "tombstones";
+const messagesEl = document.getElementById("messages");
+const input = document.getElementById("messageInput");
+const composer = document.getElementById("composer");
+const searchInput = document.getElementById("search");
+const clearSearch = document.getElementById("clearSearch");
+const toast = document.getElementById("toast");
+const datePanel = document.getElementById("datePanel");
+const dateFrom = document.getElementById("dateFrom");
+const dateTo = document.getElementById("dateTo");
+const dateRangeStatus = document.getElementById("dateRangeStatus");
+
+let db;
+let entries = [];
+let toastTimer;
+
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains(STORE)) {
+        const store = database.createObjectStore(STORE, { keyPath: "id" });
+        store.createIndex("createdAt", "createdAt");
+      }
+      if (!database.objectStoreNames.contains(TOMBSTONES)) {
+        database.createObjectStore(TOMBSTONES, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function storeEntry(entry) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE, TOMBSTONES], "readwrite");
+    tx.objectStore(STORE).put({ ...entry, updatedAt: entry.updatedAt || Date.now() });
+    tx.objectStore(TOMBSTONES).delete(entry.id);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function removeEntry(id) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE, TOMBSTONES], "readwrite");
+    tx.objectStore(STORE).delete(id);
+    tx.objectStore(TOMBSTONES).put({ id, updatedAt: Date.now() });
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function loadEntries() {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(STORE, "readonly").objectStore(STORE).getAll();
+    request.onsuccess = () => resolve(request.result.sort((a, b) => a.createdAt - b.createdAt));
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function pad(value) { return String(value).padStart(2, "0"); }
+function dateKey(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
+}
+function dateNumeric(date) {
+  return `${pad(date.getDate())}-${pad(date.getMonth()+1)}-${date.getFullYear()}`;
+}
+function dateReadable(date) {
+  const monthYear = new Intl.DateTimeFormat("en-US", { month:"long", year:"numeric" }).format(date);
+  const weekday = new Intl.DateTimeFormat("en-US", { weekday:"long" }).format(date);
+  return `${monthYear} ${weekday}`;
+}
+function timeString(date) {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+function showToast(message) {
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 1900);
+}
+
+function render() {
+  const query = searchInput.value.trim().toLocaleLowerCase();
+  const visible = entries.filter(entry => entry.text.toLocaleLowerCase().includes(query));
+  messagesEl.replaceChildren();
+
+  if (!visible.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    const mark = document.createElement("div");
+    mark.className = "empty-mark";
+    mark.textContent = query ? "⌕" : "✳";
+    const heading = document.createElement("h2");
+    heading.textContent = query ? "No matching entries." : "Your journal starts here.";
+    const paragraph = document.createElement("p");
+    paragraph.textContent = query ? "Try another word or clear your search." : "Write a thought, record what happened, or leave yourself a note.";
+    empty.append(mark, heading, paragraph);
+    messagesEl.append(empty);
+    return;
+  }
+
+  const groups = new Map();
+  for (const entry of visible) {
+    const date = new Date(entry.createdAt);
+    const key = dateKey(date);
+    if (!groups.has(key)) groups.set(key, { date, entries: [] });
+    groups.get(key).entries.push(entry);
+  }
+
+  for (const group of groups.values()) {
+    const section = document.createElement("section");
+    section.className = "day-group";
+    const heading = document.createElement("div");
+    heading.className = "day-heading";
+    heading.textContent = `${dateNumeric(group.date)} · ${dateReadable(group.date)}`;
+    section.append(heading);
+
+    for (const entry of group.entries) {
+      const bubble = document.createElement("article");
+      bubble.className = "message";
+      const content = document.createElement("div");
+      content.textContent = entry.text;
+      const meta = document.createElement("div");
+      meta.className = "message-time";
+      const time = document.createElement("span");
+      time.textContent = timeString(new Date(entry.createdAt));
+      const actions = document.createElement("span");
+      actions.className = "message-actions";
+      const edit = document.createElement("button");
+      edit.textContent = "Edit";
+      edit.type = "button";
+      edit.addEventListener("click", () => editEntry(entry));
+      const remove = document.createElement("button");
+      remove.textContent = "Delete";
+      remove.type = "button";
+      remove.addEventListener("click", () => deleteEntry(entry.id));
+      actions.append(edit, remove);
+      meta.append(time, actions);
+      bubble.append(content, meta);
+      section.append(bubble);
+    }
+    messagesEl.append(section);
+  }
+
+  if (!query) messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+async function refresh() {
+  entries = await loadEntries();
+  render();
+}
+
+async function sendMessage(text) {
+  const entry = { id: crypto.randomUUID(), text, createdAt: Date.now() };
+  await storeEntry(entry);
+  await refresh();
+}
+
+async function editEntry(entry) {
+  const revised = prompt("Edit this entry:", entry.text);
+  if (revised === null) return;
+  if (!revised.trim()) {
+    showToast("An entry cannot be empty.");
+    return;
+  }
+  await storeEntry({ ...entry, text: revised.trim(), updatedAt: Date.now() });
+  await refresh();
+  showToast("Entry updated.");
+}
+
+async function deleteEntry(id) {
+  if (!confirm("Delete this entry? This cannot be undone.")) return;
+  await removeEntry(id);
+  await refresh();
+  showToast("Entry deleted.");
+}
+
+function copiedText() {
+  // Each calendar day gets its own two-line heading, so multi-day copies stay clear.
+  const groups = new Map();
+  for (const entry of entries) {
+    const date = new Date(entry.createdAt);
+    const key = dateKey(date);
+    if (!groups.has(key)) groups.set(key, { date, entries: [] });
+    groups.get(key).entries.push(entry);
+  }
+  return [...groups.values()].map(group => {
+    const heading = `${dateNumeric(group.date)}\n${dateReadable(group.date)}`;
+    const body = group.entries.map(entry => `${timeString(new Date(entry.createdAt))} ${entry.text}`).join("\n");
+    return `${heading}\n\n${body}`;
+  }).join("\n\n\n");
+}
+
+async function writeClipboard(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    const temp = document.createElement("textarea");
+    temp.value = text;
+    temp.style.position = "fixed";
+    temp.style.opacity = "0";
+    document.body.append(temp);
+    temp.select();
+    const ok = document.execCommand("copy");
+    temp.remove();
+    return ok;
+  }
+}
+
+async function copyAll() {
+  if (!entries.length) { showToast("There are no entries to copy yet."); return; }
+  const ok = await writeClipboard(copiedText());
+  showToast(ok ? "All entries copied." : "Copy was blocked by the browser.");
+}
+
+async function copyToday() {
+  const today = dateKey(new Date());
+  const selected = entries.filter(entry => dateKey(new Date(entry.createdAt)) === today);
+  if (!selected.length) { showToast("There are no entries from today to copy."); return; }
+  const ok = await writeClipboard(copyTextForSelection(selected));
+  showToast(ok ? `${selected.length} ${selected.length === 1 ? "entry" : "entries"} from today copied.` : "Copy was blocked by the browser.");
+}
+
+function inputDate(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
+}
+
+function copyTextForSelection(selected) {
+  const groups = new Map();
+  for (const entry of selected) {
+    const date = new Date(entry.createdAt);
+    const key = dateKey(date);
+    if (!groups.has(key)) groups.set(key, { date, entries: [] });
+    groups.get(key).entries.push(entry);
+  }
+  return [...groups.values()].map(group => {
+    const heading = `${dateNumeric(group.date)}\n${dateReadable(group.date)}`;
+    const body = group.entries.map(entry =>
+      `${timeString(new Date(entry.createdAt))} ${entry.text}`
+    ).join("\n");
+    return `${heading}\n\n${body}`;
+  }).join("\n\n\n");
+}
+
+function openDatePanel() {
+  if (!entries.length) { showToast("There are no entries to copy yet."); return; }
+  const times = entries.map(e => e.createdAt);
+  const earliest = new Date(Math.min(...times));
+  const latest = new Date(Math.max(...times));
+  dateFrom.value = inputDate(earliest);
+  dateTo.value = inputDate(latest);
+  dateFrom.max = inputDate(latest);
+  dateTo.max = inputDate(latest);
+  dateTo.min = dateFrom.value;
+  dateRangeStatus.textContent = `${entries.length} ${entries.length === 1 ? "entry" : "entries"} available`;
+  datePanel.hidden = false;
+  dateFrom.focus();
+}
+
+async function copyDateRange() {
+  const from = dateFrom.value, to = dateTo.value;
+  if (!from || !to) { dateRangeStatus.textContent = "Please choose both dates."; return; }
+  if (to < from) { dateRangeStatus.textContent = "End date must be on or after start date."; return; }
+  const [fy,fm,fd] = from.split("-").map(Number);
+  const [ty,tm,td] = to.split("-").map(Number);
+  const start = new Date(fy, fm-1, fd).getTime();
+  const end = new Date(ty, tm-1, td+1).getTime();
+  const selected = entries.filter(e => e.createdAt >= start && e.createdAt < end);
+  if (!selected.length) { dateRangeStatus.textContent = "No entries found in that date range."; return; }
+  const ok = await writeClipboard(copyTextForSelection(selected));
+  if (ok) {
+    showToast(`${selected.length} ${selected.length === 1 ? "entry" : "entries"} copied.`);
+    datePanel.hidden = true;
+  } else dateRangeStatus.textContent = "Your browser blocked copying. Try again.";
+}
+
+function exportText() {
+  if (!entries.length) {
+    showToast("There are no entries to export yet.");
+    return;
+  }
+  const blob = new Blob([copiedText()], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `journal-${dateNumeric(new Date()).replaceAll("-", "")}.txt`;
+  link.click();
+  URL.revokeObjectURL(url);
+  showToast("Text file exported.");
+}
+
+composer.addEventListener("submit", async event => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  await sendMessage(text);
+  input.value = "";
+  input.style.height = "auto";
+  input.focus();
+});
+input.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    composer.requestSubmit();
+  }
+});
+input.addEventListener("input", () => {
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
+});
+searchInput.addEventListener("input", () => {
+  clearSearch.hidden = !searchInput.value;
+  render();
+});
+clearSearch.addEventListener("click", () => {
+  searchInput.value = "";
+  clearSearch.hidden = true;
+  render();
+});
+document.getElementById("copyAll").addEventListener("click", copyAll);
+document.getElementById("copyToday").addEventListener("click", copyToday);
+document.getElementById("copyByDate").addEventListener("click", openDatePanel);
+document.getElementById("closeDatePanel").addEventListener("click", () => { datePanel.hidden = true; });
+document.getElementById("copyDateRange").addEventListener("click", copyDateRange);
+dateFrom.addEventListener("change", () => {
+  dateTo.min = dateFrom.value;
+  if (dateTo.value && dateTo.value < dateFrom.value) dateTo.value = dateFrom.value;
+});
+dateTo.addEventListener("change", () => {
+  if (dateFrom.value && dateTo.value < dateFrom.value) dateFrom.value = dateTo.value;
+});
+document.getElementById("exportTxt").addEventListener("click", exportText);
+
+
+// --- Optional encrypted Supabase sync ---
+const SUPABASE_URL = "https://rtbadogzrhjaewmqfsva.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_H7H7zXbR1TSHucRMTr7USQ_6FSsAqK-";
+const VAULT_CHECK_ID = "__journal_vault_check_v1__";
+let supabase = null;
+let currentUser = null;
+let encryptionKey = null;
+let vaultSalt = null;
+let cloudReady = false;
+
+const cloudEls = {
+  summary: document.getElementById("cloudSummaryStatus"),
+  signedOut: document.getElementById("authSignedOut"),
+  signedIn: document.getElementById("authSignedIn"),
+  email: document.getElementById("authEmail"),
+  password: document.getElementById("authPassword"),
+  signedInEmail: document.getElementById("signedInEmail"),
+  passphrase: document.getElementById("vaultPassphrase"),
+  confirm: document.getElementById("vaultPassphraseConfirm"),
+  confirmWrap: document.getElementById("confirmPassphraseWrap"),
+  vaultStatus: document.getElementById("vaultStatus"),
+  message: document.getElementById("cloudMessage"),
+  unlock: document.getElementById("unlockVault"),
+  sync: document.getElementById("syncNow")
+};
+
+function cloudMessage(message) { cloudEls.message.textContent = message; }
+function setVaultState(message, unlocked = false) {
+  cloudEls.vaultStatus.textContent = message;
+  cloudEls.sync.disabled = !unlocked;
+  cloudEls.summary.textContent = currentUser ? (unlocked ? "Encryption unlocked" : "Signed in · locked") : "Not connected";
+}
+function updateAuthUI() {
+  const signedIn = !!currentUser;
+  cloudEls.signedOut.hidden = signedIn;
+  cloudEls.signedIn.hidden = !signedIn;
+  if (signedIn) cloudEls.signedInEmail.textContent = currentUser.email || "Signed-in account";
+  cloudEls.confirmWrap.hidden = true;
+  cloudEls.confirm.value = "";
+  if (!signedIn) {
+    encryptionKey = null; vaultSalt = null; cloudReady = false;
+    setVaultState("Sign in, then set up or unlock encryption.", false);
+  } else {
+    setVaultState("Encryption is locked on this device.", false);
+  }
+}
+
+async function initSupabase() {
+  try {
+    const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
+    supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+    });
+    const { data, error } = await supabase.auth.getSession();
+    if (error) throw error;
+    currentUser = data.session?.user || null;
+    updateAuthUI();
+    supabase.auth.onAuthStateChange((_event, session) => {
+      currentUser = session?.user || null;
+      encryptionKey = null; vaultSalt = null; cloudReady = false;
+      updateAuthUI();
+      if (currentUser) cloudMessage("Signed in. Set up or unlock your encryption passphrase to continue.");
+      else cloudMessage("You are signed out. Your local journal is still available on this device.");
+    });
+    if (currentUser) cloudMessage("Signed in. Set up or unlock encryption to enable sync.");
+  } catch (error) {
+    console.error("Supabase initialisation:", error);
+    cloudMessage("Cloud connection could not start. Your local journal still works. Check your internet connection and reload.");
+  }
+}
+
+async function signUp() {
+  if (!supabase) { cloudMessage("Cloud connection is not ready. Check your internet connection and reload."); return; }
+  const email = cloudEls.email.value.trim();
+  const password = cloudEls.password.value;
+  if (!email || password.length < 6) { cloudMessage("Enter an email address and a password of at least 6 characters."); return; }
+  cloudMessage("Creating your account…");
+  const { data, error } = await supabase.auth.signUp({ email, password });
+  if (error) { cloudMessage(error.message); return; }
+  if (data.session) {
+    currentUser = data.user; updateAuthUI();
+    cloudMessage("Account created and signed in. Set up your encryption passphrase next.");
+  } else {
+    cloudMessage("Account request received. Check your email for a confirmation link, then return here and sign in.");
+  }
+}
+
+async function signIn() {
+  if (!supabase) { cloudMessage("Cloud connection is not ready. Check your internet connection and reload."); return; }
+  const email = cloudEls.email.value.trim();
+  const password = cloudEls.password.value;
+  if (!email || !password) { cloudMessage("Enter your email address and account password."); return; }
+  cloudMessage("Signing in…");
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) { cloudMessage(error.message); return; }
+  currentUser = data.user; updateAuthUI();
+  cloudMessage("Signed in. Set up or unlock your encryption passphrase to continue.");
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function base64ToBytes(value) {
+  const binary = atob(value);
+  return Uint8Array.from(binary, char => char.charCodeAt(0));
+}
+async function deriveEncryptionKey(passphrase, saltBytes) {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: saltBytes, iterations: 310000, hash: "SHA-256" },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+async function encryptPayload(value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plaintext = new TextEncoder().encode(JSON.stringify(value));
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, encryptionKey, plaintext);
+  return { ciphertext: bytesToBase64(new Uint8Array(encrypted)), iv: bytesToBase64(iv) };
+}
+async function decryptPayload(ciphertext, iv) {
+  const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv: base64ToBytes(iv) }, encryptionKey, base64ToBytes(ciphertext));
+  return JSON.parse(new TextDecoder().decode(decrypted));
+}
+
+async function unlockVault() {
+  if (!currentUser || !supabase) { cloudMessage("Sign in first."); return; }
+  const passphrase = cloudEls.passphrase.value;
+  if (passphrase.length < 12) { cloudMessage("Choose an encryption passphrase at least 12 characters long. A longer, unique passphrase is better."); return; }
+  cloudEls.unlock.disabled = true;
+  cloudMessage("Checking your encryption setup…");
+  try {
+    let { data: vault, error } = await supabase.from("journal_vault").select("encryption_salt").eq("user_id", currentUser.id).maybeSingle();
+    if (error) throw error;
+    if (!vault) {
+      const confirmation = cloudEls.confirm.value;
+      if (confirmation !== passphrase) {
+        cloudEls.confirmWrap.hidden = false;
+        throw new Error("This account has no encryption vault yet. Enter the passphrase again in Confirm passphrase, then select Set up / unlock encryption.");
+      }
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const saltText = bytesToBase64(salt);
+      const { error: insertError } = await supabase.from("journal_vault").insert({ user_id: currentUser.id, encryption_salt: saltText });
+      if (insertError) throw insertError;
+      vault = { encryption_salt: saltText };
+      vaultSalt = salt;
+      encryptionKey = await deriveEncryptionKey(passphrase, salt);
+      const check = await encryptPayload({ check: "personal-message-journal-vault-v1" });
+      const { error: checkError } = await supabase.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: VAULT_CHECK_ID, ciphertext: check.ciphertext, iv: check.iv, updated_at: new Date().toISOString(), deleted_at: null });
+      if (checkError) throw checkError;
+    } else {
+      vaultSalt = base64ToBytes(vault.encryption_salt);
+      encryptionKey = await deriveEncryptionKey(passphrase, vaultSalt);
+      const { data: checkRow, error: checkFetchError } = await supabase.from("journal_entries").select("ciphertext,iv").eq("user_id", currentUser.id).eq("entry_id", VAULT_CHECK_ID).maybeSingle();
+      if (checkFetchError) throw checkFetchError;
+      if (!checkRow) throw new Error("The encryption verification record is missing. Stop here and contact me before changing anything.");
+      let checkValue;
+      try { checkValue = await decryptPayload(checkRow.ciphertext, checkRow.iv); }
+      catch { throw new Error("That encryption passphrase did not unlock this journal. Try again. Do not reset or replace the vault."); }
+      if (checkValue.check !== "personal-message-journal-vault-v1") throw new Error("Encryption verification failed. No journal data was changed.");
+    }
+    cloudEls.passphrase.value = ""; cloudEls.confirm.value = ""; cloudEls.confirmWrap.hidden = true;
+    cloudReady = true;
+    setVaultState("Encryption unlocked on this device. You can now sync.", true);
+    cloudMessage("Encryption is ready. Sync only when you are ready; the first sync will merge local and cloud entries.");
+  } catch (error) {
+    console.error(error);
+    cloudMessage(error.message || "Could not unlock encryption.");
+    if (error.message?.includes("no encryption vault yet")) cloudEls.confirmWrap.hidden = false;
+  } finally { cloudEls.unlock.disabled = false; }
+}
+
+function loadTombstones() {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(TOMBSTONES, "readonly").objectStore(TOMBSTONES).getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+function saveTombstone(item) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(TOMBSTONES, "readwrite");
+    tx.objectStore(TOMBSTONES).put(item);
+    tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+  });
+}
+async function syncNow() {
+  if (!currentUser || !cloudReady || !encryptionKey) { cloudMessage("Sign in and unlock encryption first."); return; }
+  cloudEls.sync.disabled = true;
+  cloudMessage("Synchronising encrypted entries… Please keep this page open.");
+  try {
+    const [localEntries, localTombstones] = await Promise.all([loadEntries(), loadTombstones()]);
+    const { data: remoteRows, error } = await supabase.from("journal_entries").select("entry_id,ciphertext,iv,updated_at,deleted_at").eq("user_id", currentUser.id);
+    if (error) throw error;
+    const remote = new Map((remoteRows || []).filter(row => row.entry_id !== VAULT_CHECK_ID).map(row => [row.entry_id, row]));
+    const localMap = new Map(localEntries.map(entry => [entry.id, entry]));
+    const tombMap = new Map(localTombstones.map(item => [item.id, item]));
+    const allIds = new Set([...localMap.keys(), ...tombMap.keys(), ...remote.keys()]);
+    let uploaded = 0, downloaded = 0, deleted = 0;
+
+    for (const id of allIds) {
+      const local = localMap.get(id);
+      const tomb = tombMap.get(id);
+      const remoteRow = remote.get(id);
+      const localTime = local ? Number(local.updatedAt || local.createdAt) : -1;
+      const tombTime = tomb ? Number(tomb.updatedAt) : -1;
+      const remoteTime = remoteRow ? new Date(remoteRow.updated_at).getTime() : -1;
+      const localVersionTime = Math.max(localTime, tombTime);
+
+      if (remoteRow && remoteRow.deleted_at) {
+        const remoteDeleteTime = new Date(remoteRow.deleted_at).getTime();
+        if (remoteDeleteTime >= localVersionTime) {
+          if (local) await removeLocalOnly(id);
+          if (!tomb || tombTime < remoteDeleteTime) await saveTombstone({ id, updatedAt: remoteDeleteTime });
+          deleted++;
+          continue;
+        }
+      }
+      if (tomb && tombTime >= localTime && tombTime >= remoteTime) {
+        await upsertRemoteTombstone(id, tombTime); uploaded++; continue;
+      }
+      if (remoteRow && remoteTime > localVersionTime && !remoteRow.deleted_at) {
+        const decoded = await decryptPayload(remoteRow.ciphertext, remoteRow.iv);
+        if (!decoded || decoded.id !== id || typeof decoded.text !== "string") throw new Error("A cloud entry could not be validated. Sync stopped to protect your local data.");
+        await storeEntry({ ...decoded, updatedAt: remoteTime });
+        downloaded++;
+      } else if (local && localTime >= remoteTime) {
+        const encrypted = await encryptPayload({ id: local.id, text: local.text, createdAt: local.createdAt, updatedAt: localTime });
+        const { error: upsertError } = await supabase.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: id, ciphertext: encrypted.ciphertext, iv: encrypted.iv, updated_at: new Date(localTime).toISOString(), deleted_at: null });
+        if (upsertError) throw upsertError;
+        uploaded++;
+      }
+    }
+    await refresh();
+    cloudMessage(`Sync complete. ${uploaded} uploaded, ${downloaded} downloaded, ${deleted} deletion${deleted === 1 ? "" : "s"} applied. Your entries remain encrypted in the cloud.`);
+    showToast("Encrypted sync complete.");
+  } catch (error) {
+    console.error("Sync error:", error);
+    cloudMessage(`Sync stopped: ${error.message || "unknown error"}. Your local journal has been retained.`);
+  } finally { cloudEls.sync.disabled = !cloudReady; }
+}
+function removeLocalOnly(id) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite"); tx.objectStore(STORE).delete(id);
+    tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+  });
+}
+async function upsertRemoteTombstone(id, timestamp) {
+  const { error } = await supabase.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: id, ciphertext: "", iv: "", updated_at: new Date(timestamp).toISOString(), deleted_at: new Date(timestamp).toISOString() });
+  if (error) throw error;
+}
+
+document.getElementById("signUp").addEventListener("click", signUp);
+document.getElementById("signIn").addEventListener("click", signIn);
+document.getElementById("signOut").addEventListener("click", async () => {
+  const { error } = await supabase.auth.signOut();
+  if (error) { cloudMessage(error.message); return; }
+  currentUser = null; encryptionKey = null; cloudReady = false; updateAuthUI();
+  cloudMessage("Signed out. Your local journal remains on this device.");
+});
+cloudEls.unlock.addEventListener("click", unlockVault);
+cloudEls.sync.addEventListener("click", syncNow);
+
+(async function init() {
+  try {
+    db = await openDatabase();
+    await refresh();
+    initSupabase();
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+      navigator.serviceWorker.register("./service-worker.js").catch(() => {});
+    }
+  } catch (error) {
+    console.error(error);
+    showToast("Could not open journal storage in this browser.");
+  }
+})();
