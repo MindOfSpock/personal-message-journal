@@ -384,10 +384,32 @@ function updateAuthUI() {
   }
 }
 
+function loadSupabaseSdk(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.onload = () => window.supabase?.createClient
+      ? resolve(window.supabase)
+      : reject(new Error("The Supabase library loaded but its browser client was not found."));
+    script.onerror = () => reject(new Error(`Could not load Supabase library from ${src}`));
+    document.head.append(script);
+  });
+}
+
 async function initSupabase() {
   try {
-    const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
-    supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    // Use the official browser/CDN build. Try jsDelivr first, then unpkg as a fallback.
+    let sdk = window.supabase;
+    if (!sdk?.createClient) {
+      try {
+        sdk = await loadSupabaseSdk("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2");
+      } catch (firstError) {
+        console.warn("Supabase CDN fallback:", firstError);
+        sdk = await loadSupabaseSdk("https://unpkg.com/@supabase/supabase-js@2");
+      }
+    }
+    supabase = sdk.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
     });
     const { data, error } = await supabase.auth.getSession();
@@ -404,7 +426,7 @@ async function initSupabase() {
     if (currentUser) cloudMessage("Signed in. Set up or unlock encryption to enable sync.");
   } catch (error) {
     console.error("Supabase initialisation:", error);
-    cloudMessage("Cloud connection could not start. Your local journal still works. Check your internet connection and reload.");
+    cloudMessage(`Cloud setup failed: ${error.message || error}. Your local journal still works. If the message mentions a CDN, the browser or network may be blocking that library.`);
   }
 }
 

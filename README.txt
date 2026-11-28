@@ -36,3 +36,9 @@ IMPORTANT SECURITY / BACKUP NOTES
 
 LOCAL STORAGE
 The IndexedDB database remains named "personal-message-journal". Existing V3 entries are retained. Version 4 adds a separate tombstones store for synchronising deletions.
+
+
+V4.1 UPDATE
+- Improved Supabase library loading: tries jsDelivr, then unpkg.
+- Displays a more useful setup error if both CDNs fail.
+- Existing IndexedDB database name and schema are unchanged.
