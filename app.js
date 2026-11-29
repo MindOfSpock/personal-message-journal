@@ -390,30 +390,24 @@ function updateAuthUI() {
   }
 }
 
-function loadSupabaseSdk(src) {
-  return new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = src;
-    script.async = true;
-    script.onload = () => window.supabase?.createClient
-      ? resolve(window.supabase)
-      : reject(new Error("The Supabase library loaded but its browser client was not found."));
-    script.onerror = () => reject(new Error(`Could not load Supabase library from ${src}`));
-    document.head.append(script);
-  });
+async function loadSupabaseSdk() {
+  // Load the ESM build. The old classic-script CDN build declares a global
+  // `supabase` identifier and can collide when a fallback is attempted.
+  // Dynamic import keeps the SDK out of the page's global lexical scope.
+  try {
+    return await import("https://esm.sh/@supabase/supabase-js@2");
+  } catch (firstError) {
+    console.warn("Supabase ESM CDN fallback:", firstError);
+    return await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
+  }
 }
 
 async function initSupabase() {
   try {
-    // Use the official browser/CDN build. Try jsDelivr first, then unpkg as a fallback.
-    let sdk = window.supabase;
-    if (!sdk?.createClient) {
-      try {
-        sdk = await loadSupabaseSdk("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2");
-      } catch (firstError) {
-        console.warn("Supabase CDN fallback:", firstError);
-        sdk = await loadSupabaseSdk("https://unpkg.com/@supabase/supabase-js@2");
-      }
+    // Import the ESM package; do not inject a classic script or rely on a global.
+    const sdk = await loadSupabaseSdk();
+    if (typeof sdk.createClient !== "function") {
+      throw new Error("The Supabase module loaded, but createClient was not exported.");
     }
     supabaseClient = sdk.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
