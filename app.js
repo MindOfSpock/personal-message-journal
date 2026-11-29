@@ -132,22 +132,7 @@ function render() {
       const bubble = document.createElement("article");
       bubble.className = "message";
       if (selectedIds.has(entry.id)) bubble.classList.add("message-selected");
-      if (selectionMode) {
-        const selectLabel = document.createElement("label");
-        selectLabel.className = "message-select";
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.checked = selectedIds.has(entry.id);
-        checkbox.setAttribute("aria-label", "Select this message");
-        checkbox.addEventListener("change", () => {
-          if (checkbox.checked) selectedIds.add(entry.id);
-          else selectedIds.delete(entry.id);
-          bubble.classList.toggle("message-selected", checkbox.checked);
-          updateSelectionUI(visible);
-        });
-        selectLabel.append(checkbox);
-        bubble.append(selectLabel);
-      }
+      attachMessageSelection(bubble, entry, visible);
       const content = document.createElement("div");
       content.textContent = entry.text;
       const meta = document.createElement("div");
@@ -187,12 +172,61 @@ function updateSelectionUI(visibleEntries = entries) {
   document.getElementById("selectVisible").textContent = allVisibleSelected ? "Deselect visible" : "Select visible";
   document.getElementById("copySelected").disabled = count === 0;
   document.getElementById("deleteSelected").disabled = count === 0;
-  document.getElementById("selectMode").textContent = selectionMode ? "Done" : "Select";
 }
 
-function toggleSelectionMode() {
-  selectionMode = !selectionMode;
-  if (!selectionMode) selectedIds.clear();
+function attachMessageSelection(bubble, entry, visibleEntries) {
+  let holdTimer = null;
+  let startX = 0;
+  let startY = 0;
+  let suppressClick = false;
+
+  const cancelHold = () => {
+    if (holdTimer !== null) clearTimeout(holdTimer);
+    holdTimer = null;
+  };
+
+  bubble.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    startX = event.clientX;
+    startY = event.clientY;
+    if (selectionMode) return;
+    cancelHold();
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      selectionMode = true;
+      selectedIds.add(entry.id);
+      suppressClick = true;
+      render();
+    }, 500);
+  });
+  bubble.addEventListener("pointermove", event => {
+    if (Math.abs(event.clientX - startX) > 10 || Math.abs(event.clientY - startY) > 10) cancelHold();
+  });
+  bubble.addEventListener("pointerup", cancelHold);
+  bubble.addEventListener("pointercancel", cancelHold);
+  bubble.addEventListener("pointerleave", cancelHold);
+  bubble.addEventListener("click", event => {
+    if (suppressClick) {
+      suppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (!selectionMode) return;
+    if (selectedIds.has(entry.id)) selectedIds.delete(entry.id);
+    else selectedIds.add(entry.id);
+    event.preventDefault();
+    event.stopPropagation();
+    render();
+  });
+  bubble.addEventListener("contextmenu", event => {
+    if (selectionMode) event.preventDefault();
+  });
+}
+
+function leaveSelectionMode() {
+  selectionMode = false;
+  selectedIds.clear();
   render();
 }
 
@@ -420,7 +454,7 @@ dateTo.addEventListener("change", () => {
   if (dateFrom.value && dateTo.value < dateFrom.value) dateFrom.value = dateTo.value;
 });
 document.getElementById("exportTxt").addEventListener("click", exportText);
-document.getElementById("selectMode").addEventListener("click", toggleSelectionMode);
+document.getElementById("doneSelecting").addEventListener("click", leaveSelectionMode);
 document.getElementById("selectVisible").addEventListener("click", toggleVisibleSelection);
 document.getElementById("copySelected").addEventListener("click", copySelectedEntries);
 document.getElementById("deleteSelected").addEventListener("click", deleteSelectedEntries);

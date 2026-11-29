@@ -57,3 +57,6 @@ V4.6 changes
 - Sync reports uploads, downloads, deletions and unchanged entries.
 - Added Select mode, select-visible, copy-selected and bulk-delete actions. Bulk deletions create syncable tombstones.
 - Existing IndexedDB stores and Supabase schema are retained; no SQL changes are required.
+
+
+V4.7 message selection: press and hold a message for about half a second to enter selection mode. Once selected, tap/click messages to add or remove them. Use the selection bar to copy or delete selected messages; press Done to leave selection mode.
