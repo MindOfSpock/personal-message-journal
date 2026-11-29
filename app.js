@@ -1,8 +1,11 @@
 const DB_NAME = "personal-message-journal";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE = "entries";
 const TOMBSTONES = "tombstones";
 const DEVICE_KEYS = "deviceKeys";
+const EDIT_HISTORY = "editHistory";
+const TRASH = "trash";
+const DRAFTS = "drafts";
 const messagesEl = document.getElementById("messages");
 const input = document.getElementById("messageInput");
 const composer = document.getElementById("composer");
@@ -35,6 +38,18 @@ function openDatabase() {
       if (!database.objectStoreNames.contains(DEVICE_KEYS)) {
         database.createObjectStore(DEVICE_KEYS, { keyPath: "userId" });
       }
+      // Additive V5 stores. Existing entries, tombstones and CryptoKeys are untouched.
+      if (!database.objectStoreNames.contains(EDIT_HISTORY)) {
+        const history = database.createObjectStore(EDIT_HISTORY, { keyPath: "versionId" });
+        history.createIndex("entryId", "entryId");
+      }
+      if (!database.objectStoreNames.contains(TRASH)) {
+        const trash = database.createObjectStore(TRASH, { keyPath: "id" });
+        trash.createIndex("deletedAt", "deletedAt");
+      }
+      if (!database.objectStoreNames.contains(DRAFTS)) {
+        database.createObjectStore(DRAFTS, { keyPath: "key" });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -53,11 +68,17 @@ function storeEntry(entry) {
 
 function removeEntry(id) {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction([STORE, TOMBSTONES], "readwrite");
-    tx.objectStore(STORE).delete(id);
-    tx.objectStore(TOMBSTONES).put({ id, updatedAt: Date.now() });
+    const tx = db.transaction([STORE, TOMBSTONES, TRASH], "readwrite");
+    const entryStore = tx.objectStore(STORE);
+    const request = entryStore.get(id);
+    request.onsuccess = () => {
+      if (request.result) tx.objectStore(TRASH).put({ ...request.result, deletedAt: Date.now() });
+      entryStore.delete(id);
+      tx.objectStore(TOMBSTONES).put({ id, updatedAt: Date.now() });
+    };
     tx.oncomplete = resolve;
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("Deletion was interrupted."));
   });
 }
 
@@ -146,11 +167,15 @@ function render() {
         edit.textContent = "Edit";
         edit.type = "button";
         edit.addEventListener("click", () => editEntry(entry));
+        const history = document.createElement("button");
+        history.textContent = "History";
+        history.type = "button";
+        history.addEventListener("click", () => showEditHistory(entry));
         const remove = document.createElement("button");
         remove.textContent = "Delete";
         remove.type = "button";
         remove.addEventListener("click", () => deleteEntry(entry.id));
-        actions.append(edit, remove);
+        actions.append(edit, history, remove);
       }
       meta.append(time, actions);
       bubble.append(content, meta);
@@ -254,10 +279,13 @@ async function deleteSelectedEntries() {
   if (!confirm(`Delete ${ids.length} selected ${ids.length === 1 ? "message" : "messages"}? This deletion will sync to your other devices.`)) return;
   const timestamp = Date.now();
   await new Promise((resolve, reject) => {
-    const tx = db.transaction([STORE, TOMBSTONES], "readwrite");
+    const tx = db.transaction([STORE, TOMBSTONES, TRASH], "readwrite");
     const entryStore = tx.objectStore(STORE);
     const tombstoneStore = tx.objectStore(TOMBSTONES);
+    const trashStore = tx.objectStore(TRASH);
     for (const id of ids) {
+      const request = entryStore.get(id);
+      request.onsuccess = () => { if (request.result) trashStore.put({ ...request.result, deletedAt: timestamp }); };
       entryStore.delete(id);
       tombstoneStore.put({ id, updatedAt: timestamp });
     }
@@ -288,9 +316,10 @@ async function editEntry(entry) {
     showToast("An entry cannot be empty.");
     return;
   }
+  await saveEditVersion(entry);
   await storeEntry({ ...entry, text: revised.trim(), updatedAt: Date.now() });
   await refresh();
-  showToast("Entry updated.");
+  showToast("Entry updated. Previous version saved in history.");
 }
 
 async function deleteEntry(id) {
@@ -418,8 +447,10 @@ composer.addEventListener("submit", async event => {
   const text = input.value.trim();
   if (!text) return;
   await sendMessage(text);
+  clearTimeout(draftSaveTimer);
   input.value = "";
   input.style.height = "auto";
+  await saveDraft("");
   input.focus();
 });
 input.addEventListener("keydown", event => {
@@ -431,6 +462,11 @@ input.addEventListener("keydown", event => {
 input.addEventListener("input", () => {
   input.style.height = "auto";
   input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
+});
+let draftSaveTimer;
+input.addEventListener("input", () => {
+  clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(() => saveDraft(input.value).catch(console.error), 250);
 });
 searchInput.addEventListener("input", () => {
   clearSearch.hidden = !searchInput.value;
@@ -830,14 +866,186 @@ async function syncNow() {
 
 function removeLocalOnly(id) {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, "readwrite"); tx.objectStore(STORE).delete(id);
+    const tx = db.transaction([STORE, TRASH], "readwrite");
+    const store = tx.objectStore(STORE);
+    const request = store.get(id);
+    request.onsuccess = () => {
+      if (request.result) tx.objectStore(TRASH).put({ ...request.result, deletedAt: Date.now(), source: "synced-deletion" });
+      store.delete(id);
+    };
     tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("Local deletion was interrupted."));
   });
 }
 async function upsertRemoteTombstone(id, timestamp) {
   const { error } = await supabaseClient.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: id, ciphertext: "", iv: "", updated_at: new Date(timestamp).toISOString(), deleted_at: new Date(timestamp).toISOString() });
   if (error) throw error;
 }
+
+// --- V5 local archive, encrypted backup, draft and edit history ---
+function readStoreAll(storeName) {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(storeName, "readonly").objectStore(storeName).getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error);
+  });
+}
+function saveDraft(text) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DRAFTS, "readwrite");
+    if (text) tx.objectStore(DRAFTS).put({ key: "composer", text, savedAt: Date.now() });
+    else tx.objectStore(DRAFTS).delete("composer");
+    tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+  });
+}
+async function loadDraft() {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(DRAFTS, "readonly").objectStore(DRAFTS).get("composer");
+    request.onsuccess = () => resolve(request.result?.text || "");
+    request.onerror = () => reject(request.error);
+  });
+}
+function saveEditVersion(entry) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(EDIT_HISTORY, "readwrite");
+    tx.objectStore(EDIT_HISTORY).put({
+      versionId: `${entry.id}:${Date.now()}:${crypto.randomUUID()}`,
+      entryId: entry.id, text: entry.text, createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt || entry.createdAt, savedAt: Date.now()
+    });
+    tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+  });
+}
+function getEditHistory(entryId) {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(EDIT_HISTORY, "readonly").objectStore(EDIT_HISTORY).index("entryId").getAll(entryId);
+    request.onsuccess = () => resolve((request.result || []).sort((a,b) => b.savedAt-a.savedAt));
+    request.onerror = () => reject(request.error);
+  });
+}
+async function showEditHistory(entry) {
+  const versions = await getEditHistory(entry.id);
+  const panel = document.getElementById("historyPanel");
+  const list = document.getElementById("historyList");
+  list.replaceChildren();
+  const current = document.createElement("p");
+  current.className = "archive-note";
+  current.textContent = "Current version is shown first. Previous versions are stored on this device and included in encrypted backups.";
+  list.append(current);
+  const currentCard = document.createElement("article");
+  currentCard.className = "archive-card";
+  const currentLabel = document.createElement("strong"); currentLabel.textContent = "Current version";
+  const currentText = document.createElement("p"); currentText.textContent = entry.text;
+  currentCard.append(currentLabel,currentText); list.append(currentCard);
+  if (!versions.length) {
+    const none = document.createElement("p"); none.className="archive-note"; none.textContent="No previous versions yet."; list.append(none);
+  }
+  for (const version of versions) {
+    const card = document.createElement("article"); card.className="archive-card";
+    const label=document.createElement("strong"); label.textContent=`Previous version · ${new Date(version.savedAt).toLocaleString()}`;
+    const text=document.createElement("p"); text.textContent=version.text;
+    const restore=document.createElement("button"); restore.type="button"; restore.className="button secondary"; restore.textContent="Restore this text";
+    restore.addEventListener("click", async () => {
+      if (!confirm("Replace the current entry with this previous version? The current text will first be saved in history.")) return;
+      await saveEditVersion(entry);
+      await storeEntry({ ...entry, text: version.text, updatedAt: Date.now() });
+      await refresh(); panel.hidden=true; showToast("Previous version restored.");
+    });
+    card.append(label,text,restore); list.append(card);
+  }
+  panel.hidden=false;
+}
+async function loadTrash() {
+  return (await readStoreAll(TRASH)).sort((a,b)=>(b.deletedAt||0)-(a.deletedAt||0));
+}
+async function showTrash() {
+  const panel=document.getElementById("trashPanel"), list=document.getElementById("trashList");
+  list.replaceChildren();
+  const items=await loadTrash();
+  if (!items.length) {
+    const empty=document.createElement("p"); empty.className="archive-note"; empty.textContent="Trash is empty on this device."; list.append(empty);
+  }
+  for (const item of items) {
+    const card=document.createElement("article"); card.className="archive-card";
+    const label=document.createElement("strong"); label.textContent=`Deleted ${new Date(item.deletedAt||Date.now()).toLocaleString()}`;
+    const body=document.createElement("p"); body.textContent=item.text;
+    const restore=document.createElement("button"); restore.type="button"; restore.className="button secondary"; restore.textContent="Restore as new entry";
+    restore.addEventListener("click", async()=>{
+      if (!confirm("Restore this message as a new entry? Its original deletion record will remain, so other devices will not resurrect the old copy.")) return;
+      const restored={ id:crypto.randomUUID(), text:item.text, createdAt:item.createdAt, updatedAt:Date.now() };
+      await storeEntry(restored);
+      await new Promise((resolve,reject)=>{const tx=db.transaction(TRASH,"readwrite");tx.objectStore(TRASH).delete(item.id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});
+      await refresh(); await showTrash(); showToast("Restored as a new entry.");
+    });
+    const purge=document.createElement("button"); purge.type="button"; purge.className="text-button"; purge.textContent="Remove from trash permanently";
+    purge.addEventListener("click",async()=>{
+      if(!confirm("Permanently remove this trashed copy from this device? The synced deletion record will remain.")) return;
+      await new Promise((resolve,reject)=>{const tx=db.transaction(TRASH,"readwrite");tx.objectStore(TRASH).delete(item.id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});
+      await showTrash(); showToast("Trashed copy removed.");
+    });
+    card.append(label,body,restore,purge); list.append(card);
+  }
+  panel.hidden=false;
+}
+function backupKey(passphrase,salt) {
+  return crypto.subtle.importKey("raw",new TextEncoder().encode(passphrase),"PBKDF2",false,["deriveKey"])
+    .then(material=>crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:310000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]));
+}
+async function makeEncryptedBackup() {
+  const pass=prompt("Create a backup password (at least 12 characters). Keep it safe; it is separate from your cloud encryption passphrase.");
+  if(pass===null)return;
+  if(pass.length<12){showToast("Backup password must be at least 12 characters.");return;}
+  const confirmPass=prompt("Enter the backup password again.");
+  if(confirmPass===null)return;
+  if(pass!==confirmPass){showToast("The passwords did not match.");return;}
+  try {
+    const [allEntries,tombstones,trash,history,drafts]=await Promise.all([
+      readStoreAll(STORE),readStoreAll(TOMBSTONES),readStoreAll(TRASH),readStoreAll(EDIT_HISTORY),readStoreAll(DRAFTS)
+    ]);
+    const payload={format:"personal-message-journal-backup",version:1,createdAt:new Date().toISOString(),entries:allEntries,tombstones,trash,editHistory:history,drafts};
+    const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+    const key=await backupKey(pass,salt);
+    const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(payload)));
+    const envelope={format:"PMJ-ENCRYPTED-BACKUP",version:1,kdf:"PBKDF2-SHA256",iterations:310000,salt:bytesToBase64(salt),iv:bytesToBase64(iv),ciphertext:bytesToBase64(new Uint8Array(cipher))};
+    const blob=new Blob([JSON.stringify(envelope)],{type:"application/vnd.personal-message-journal.backup+json"});
+    const url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=`journal-backup-${dateNumeric(new Date()).replaceAll("-","")}.pmjbackup`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    showToast("Encrypted backup created.");
+  } catch(error){console.error(error);showToast(`Backup failed: ${error.message||error}`);}
+}
+async function restoreEncryptedBackup(file) {
+  if(!file)return;
+  const pass=prompt("Enter the backup password."); if(pass===null)return;
+  try {
+    const envelope=JSON.parse(await file.text());
+    if(envelope.format!=="PMJ-ENCRYPTED-BACKUP"||envelope.version!==1)throw new Error("This is not a supported journal backup.");
+    const key=await backupKey(pass,base64ToBytes(envelope.salt));
+    const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:base64ToBytes(envelope.iv)},key,base64ToBytes(envelope.ciphertext));
+    const payload=JSON.parse(new TextDecoder().decode(plain));
+    if(payload.format!=="personal-message-journal-backup"||!Array.isArray(payload.entries)||!Array.isArray(payload.tombstones)||!Array.isArray(payload.trash)||!Array.isArray(payload.editHistory)||!Array.isArray(payload.drafts))throw new Error("Backup contents are incomplete or invalid.");
+    if(!confirm(`Verified backup from ${payload.createdAt||"an unknown date"}. Merge its data into this device? Existing entries will not be replaced by older copies, and deletion records take precedence.`))return;
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction([STORE,TOMBSTONES,TRASH,EDIT_HISTORY,DRAFTS],"readwrite");
+      const entriesStore=tx.objectStore(STORE), tombStore=tx.objectStore(TOMBSTONES), trashStore=tx.objectStore(TRASH), histStore=tx.objectStore(EDIT_HISTORY), draftStore=tx.objectStore(DRAFTS);
+      const incomingTombs=new Set(payload.tombstones.map(t=>t.id));
+      for(const tomb of payload.tombstones){tombStore.put(tomb);entriesStore.delete(tomb.id);}
+      for(const entry of payload.entries){if(incomingTombs.has(entry.id))continue;const req=tombStore.get(entry.id);req.onsuccess=()=>{if(!req.result) {const existingReq=entriesStore.get(entry.id);existingReq.onsuccess=()=>{if(!existingReq.result||Number(entry.updatedAt||entry.createdAt)>Number(existingReq.result.updatedAt||existingReq.result.createdAt))entriesStore.put(entry);};}};}
+      for(const item of payload.trash)trashStore.put(item);
+      for(const version of payload.editHistory)histStore.put(version);
+      for(const draft of payload.drafts)draftStore.put(draft);
+      tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error("Restore transaction was interrupted."));
+    });
+    await refresh(); const draft=await loadDraft(); if(draft){input.value=draft;input.style.height="auto";input.style.height=`${Math.min(input.scrollHeight,180)}px`;}
+    showToast("Backup merged successfully. Check the journal and Trash.");
+  } catch(error){console.error(error);showToast(`Restore failed: ${error.message||"wrong password or damaged backup"}. No partial import was applied.`);}
+  finally{document.getElementById("restoreBackupFile").value="";}
+}
+
+document.getElementById("createBackup").addEventListener("click", makeEncryptedBackup);
+document.getElementById("restoreBackup").addEventListener("click", () => document.getElementById("restoreBackupFile").click());
+document.getElementById("restoreBackupFile").addEventListener("change", event => restoreEncryptedBackup(event.target.files?.[0]));
+document.getElementById("openTrash").addEventListener("click", showTrash);
+document.getElementById("closeTrash").addEventListener("click",()=>document.getElementById("trashPanel").hidden=true);
+document.getElementById("closeHistory").addEventListener("click",()=>document.getElementById("historyPanel").hidden=true);
 
 document.getElementById("signUp").addEventListener("click", signUp);
 document.getElementById("signIn").addEventListener("click", signIn);
@@ -873,6 +1081,8 @@ cloudEls.forget.addEventListener("click", async () => {
   try {
     db = await openDatabase();
     await refresh();
+    const savedDraft = await loadDraft();
+    if (savedDraft) { input.value = savedDraft; input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 180)}px`; }
     initSupabase();
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       navigator.serviceWorker.register("./service-worker.js").catch(() => {});

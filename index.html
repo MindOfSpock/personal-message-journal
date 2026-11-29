@@ -45,6 +45,27 @@
       </div>
     </details>
 
+    <details class="archive-tools" id="archiveTools">
+      <summary><span>Archive &amp; backups</span><span class="archive-subtitle">Encrypted backup · Trash · History</span></summary>
+      <div class="archive-tools-content">
+        <p class="archive-note">Backups are encrypted with a separate password you choose. They include entries, deletion records, Trash, edit history and your unfinished draft. Remembered device encryption keys are not exported; after restoring, sign in and unlock cloud encryption again if needed.</p>
+        <div class="archive-actions">
+          <button id="createBackup" class="button secondary" type="button">Create encrypted backup</button>
+          <button id="restoreBackup" class="button secondary" type="button">Restore backup</button>
+          <input id="restoreBackupFile" type="file" accept=".pmjbackup,.json,application/json" hidden>
+          <button id="openTrash" class="button secondary" type="button">Open Trash</button>
+        </div>
+      </div>
+    </details>
+    <section id="trashPanel" class="archive-panel" hidden aria-label="Trash">
+      <div class="archive-panel-heading"><div><strong>Trash</strong><p>Restoring creates a new entry so the original synced deletion remains protected.</p></div><button id="closeTrash" class="close-button" type="button" aria-label="Close">×</button></div>
+      <div id="trashList" class="archive-list"></div>
+    </section>
+    <section id="historyPanel" class="archive-panel" hidden aria-label="Entry history">
+      <div class="archive-panel-heading"><div><strong>Entry history</strong><p>Previous versions are stored locally and included in encrypted backups.</p></div><button id="closeHistory" class="close-button" type="button" aria-label="Close">×</button></div>
+      <div id="historyList" class="archive-list"></div>
+    </section>
+
     <section class="toolbar" aria-label="Journal tools">
       <label class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search your entries…" autocomplete="off"></label>
       <button id="clearSearch" class="text-button" hidden>Clear</button>

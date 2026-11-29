@@ -60,3 +60,14 @@ V4.6 changes
 
 
 V4.7 message selection: press and hold a message for about half a second to enter selection mode. Once selected, tap/click messages to add or remove them. Use the selection bar to copy or delete selected messages; press Done to leave selection mode.
+
+
+V5.0 FOUNDATION UPDATE
+- Database upgrade is additive: existing entries, tombstones and remembered device keys are preserved.
+- Added encrypted .pmjbackup export/import using a separate user-chosen password.
+- Backups include entries, tombstones, local Trash, local edit history and the unfinished composer draft.
+- Remembered non-extractable device CryptoKeys are intentionally not exported. Re-unlock cloud encryption after restoring if needed.
+- Restore merges data; it does not wipe the current journal. Existing deletion records take precedence over backup copies.
+- Added local draft preservation, edit history and Trash. Restoring a trashed message creates a new entry ID so old deletion records remain authoritative.
+- Trash and edit history are currently device-local; they are included in encrypted backups but are not synchronised as separate features between devices.
+- Cloud sync schema is unchanged; no Supabase SQL changes are required for this foundation update.
