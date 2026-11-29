@@ -345,7 +345,7 @@ document.getElementById("exportTxt").addEventListener("click", exportText);
 const SUPABASE_URL = "https://rtbadogzrhjaewmqfsva.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_H7H7zXbR1TSHucRMTr7USQ_6FSsAqK-";
 const VAULT_CHECK_ID = "__journal_vault_check_v1__";
-let supabase = null;
+let supabaseClient = null;
 let currentUser = null;
 let encryptionKey = null;
 let vaultSalt = null;
@@ -409,20 +409,20 @@ async function initSupabase() {
     let sdk = window.supabase;
     if (!sdk?.createClient) {
       try {
-        sdk = await loadSupabaseSdk("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2");
+        sdk = await loadSupabaseSdk("https://cdn.jsdelivr.net/npm/@supabaseClient/supabaseClient-js@2");
       } catch (firstError) {
         console.warn("Supabase CDN fallback:", firstError);
-        sdk = await loadSupabaseSdk("https://unpkg.com/@supabase/supabase-js@2");
+        sdk = await loadSupabaseSdk("https://unpkg.com/@supabaseClient/supabaseClient-js@2");
       }
     }
-    supabase = sdk.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    supabaseClient = sdk.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
     });
-    const { data, error } = await supabase.auth.getSession();
+    const { data, error } = await supabaseClient.auth.getSession();
     if (error) throw error;
     currentUser = data.session?.user || null;
     updateAuthUI();
-    supabase.auth.onAuthStateChange(async (_event, session) => {
+    supabaseClient.auth.onAuthStateChange(async (_event, session) => {
       // getSession() above handles the initial session; avoid racing a second restore.
       if (_event === "INITIAL_SESSION") return;
       currentUser = session?.user || null;
@@ -444,12 +444,12 @@ async function initSupabase() {
 }
 
 async function signUp() {
-  if (!supabase) { cloudMessage("Cloud connection is not ready. Check your internet connection and reload."); return; }
+  if (!supabaseClient) { cloudMessage("Cloud connection is not ready. Check your internet connection and reload."); return; }
   const email = cloudEls.email.value.trim();
   const password = cloudEls.password.value;
   if (!email || password.length < 6) { cloudMessage("Enter an email address and a password of at least 6 characters."); return; }
   cloudMessage("Creating your account…");
-  const { data, error } = await supabase.auth.signUp({ email, password });
+  const { data, error } = await supabaseClient.auth.signUp({ email, password });
   if (error) { cloudMessage(error.message); return; }
   if (data.session) {
     currentUser = data.user; updateAuthUI();
@@ -460,12 +460,12 @@ async function signUp() {
 }
 
 async function signIn() {
-  if (!supabase) { cloudMessage("Cloud connection is not ready. Check your internet connection and reload."); return; }
+  if (!supabaseClient) { cloudMessage("Cloud connection is not ready. Check your internet connection and reload."); return; }
   const email = cloudEls.email.value.trim();
   const password = cloudEls.password.value;
   if (!email || !password) { cloudMessage("Enter your email address and account password."); return; }
   cloudMessage("Signing in…");
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
   if (error) { cloudMessage(error.message); return; }
   currentUser = data.user; updateAuthUI();
   cloudMessage("Signed in. Set up or unlock your encryption passphrase to continue.");
@@ -509,7 +509,7 @@ async function restoreRememberedKey() {
       return;
     }
     // Verify the locally stored, non-extractable CryptoKey against the cloud vault check.
-    const { data: checkRow, error } = await supabase.from("journal_entries")
+    const { data: checkRow, error } = await supabaseClient.from("journal_entries")
       .select("ciphertext,iv").eq("user_id", currentUser.id)
       .eq("entry_id", VAULT_CHECK_ID).maybeSingle();
     if (error) throw error;
@@ -517,7 +517,7 @@ async function restoreRememberedKey() {
     encryptionKey = saved.key;
     const verified = await decryptPayload(checkRow.ciphertext, checkRow.iv);
     if (verified?.check !== "personal-message-journal-vault-v1") throw new Error("The remembered key did not pass verification.");
-    const { data: vault, error: vaultError } = await supabase.from("journal_vault")
+    const { data: vault, error: vaultError } = await supabaseClient.from("journal_vault")
       .select("encryption_salt").eq("user_id", currentUser.id).maybeSingle();
     if (vaultError) throw vaultError;
     if (!vault) throw new Error("The cloud encryption vault is missing.");
@@ -565,13 +565,13 @@ async function decryptPayload(ciphertext, iv) {
 }
 
 async function unlockVault() {
-  if (!currentUser || !supabase) { cloudMessage("Sign in first."); return; }
+  if (!currentUser || !supabaseClient) { cloudMessage("Sign in first."); return; }
   const passphrase = cloudEls.passphrase.value;
   if (passphrase.length < 12) { cloudMessage("Choose an encryption passphrase at least 12 characters long. A longer, unique passphrase is better."); return; }
   cloudEls.unlock.disabled = true;
   cloudMessage("Checking your encryption setup…");
   try {
-    let { data: vault, error } = await supabase.from("journal_vault").select("encryption_salt").eq("user_id", currentUser.id).maybeSingle();
+    let { data: vault, error } = await supabaseClient.from("journal_vault").select("encryption_salt").eq("user_id", currentUser.id).maybeSingle();
     if (error) throw error;
     if (!vault) {
       const confirmation = cloudEls.confirm.value;
@@ -581,18 +581,18 @@ async function unlockVault() {
       }
       const salt = crypto.getRandomValues(new Uint8Array(16));
       const saltText = bytesToBase64(salt);
-      const { error: insertError } = await supabase.from("journal_vault").insert({ user_id: currentUser.id, encryption_salt: saltText });
+      const { error: insertError } = await supabaseClient.from("journal_vault").insert({ user_id: currentUser.id, encryption_salt: saltText });
       if (insertError) throw insertError;
       vault = { encryption_salt: saltText };
       vaultSalt = salt;
       encryptionKey = await deriveEncryptionKey(passphrase, salt);
       const check = await encryptPayload({ check: "personal-message-journal-vault-v1" });
-      const { error: checkError } = await supabase.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: VAULT_CHECK_ID, ciphertext: check.ciphertext, iv: check.iv, updated_at: new Date().toISOString(), deleted_at: null });
+      const { error: checkError } = await supabaseClient.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: VAULT_CHECK_ID, ciphertext: check.ciphertext, iv: check.iv, updated_at: new Date().toISOString(), deleted_at: null });
       if (checkError) throw checkError;
     } else {
       vaultSalt = base64ToBytes(vault.encryption_salt);
       encryptionKey = await deriveEncryptionKey(passphrase, vaultSalt);
-      const { data: checkRow, error: checkFetchError } = await supabase.from("journal_entries").select("ciphertext,iv").eq("user_id", currentUser.id).eq("entry_id", VAULT_CHECK_ID).maybeSingle();
+      const { data: checkRow, error: checkFetchError } = await supabaseClient.from("journal_entries").select("ciphertext,iv").eq("user_id", currentUser.id).eq("entry_id", VAULT_CHECK_ID).maybeSingle();
       if (checkFetchError) throw checkFetchError;
       if (!checkRow) throw new Error("The encryption verification record is missing. Stop here and contact me before changing anything.");
       let checkValue;
@@ -634,7 +634,7 @@ async function syncNow() {
   cloudMessage("Synchronising encrypted entries… Please keep this page open.");
   try {
     const [localEntries, localTombstones] = await Promise.all([loadEntries(), loadTombstones()]);
-    const { data: remoteRows, error } = await supabase.from("journal_entries").select("entry_id,ciphertext,iv,updated_at,deleted_at").eq("user_id", currentUser.id);
+    const { data: remoteRows, error } = await supabaseClient.from("journal_entries").select("entry_id,ciphertext,iv,updated_at,deleted_at").eq("user_id", currentUser.id);
     if (error) throw error;
     const remote = new Map((remoteRows || []).filter(row => row.entry_id !== VAULT_CHECK_ID).map(row => [row.entry_id, row]));
     const localMap = new Map(localEntries.map(entry => [entry.id, entry]));
@@ -670,7 +670,7 @@ async function syncNow() {
         downloaded++;
       } else if (local && localTime >= remoteTime) {
         const encrypted = await encryptPayload({ id: local.id, text: local.text, createdAt: local.createdAt, updatedAt: localTime });
-        const { error: upsertError } = await supabase.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: id, ciphertext: encrypted.ciphertext, iv: encrypted.iv, updated_at: new Date(localTime).toISOString(), deleted_at: null });
+        const { error: upsertError } = await supabaseClient.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: id, ciphertext: encrypted.ciphertext, iv: encrypted.iv, updated_at: new Date(localTime).toISOString(), deleted_at: null });
         if (upsertError) throw upsertError;
         uploaded++;
       }
@@ -690,14 +690,14 @@ function removeLocalOnly(id) {
   });
 }
 async function upsertRemoteTombstone(id, timestamp) {
-  const { error } = await supabase.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: id, ciphertext: "", iv: "", updated_at: new Date(timestamp).toISOString(), deleted_at: new Date(timestamp).toISOString() });
+  const { error } = await supabaseClient.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: id, ciphertext: "", iv: "", updated_at: new Date(timestamp).toISOString(), deleted_at: new Date(timestamp).toISOString() });
   if (error) throw error;
 }
 
 document.getElementById("signUp").addEventListener("click", signUp);
 document.getElementById("signIn").addEventListener("click", signIn);
 document.getElementById("signOut").addEventListener("click", async () => {
-  const { error } = await supabase.auth.signOut();
+  const { error } = await supabaseClient.auth.signOut();
   if (error) { cloudMessage(error.message); return; }
   currentUser = null; encryptionKey = null; cloudReady = false; updateAuthUI();
   cloudMessage("Signed out. Your local journal remains on this device.");
