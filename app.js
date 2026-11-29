@@ -295,6 +295,7 @@ async function deleteSelectedEntries() {
   });
   selectedIds.clear();
   await refresh();
+  scheduleAutomaticSync(600);
   showToast(`${ids.length} ${ids.length === 1 ? "message" : "messages"} deleted.`);
 }
 
@@ -307,6 +308,7 @@ async function sendMessage(text) {
   const entry = { id: crypto.randomUUID(), text, createdAt: Date.now() };
   await storeEntry(entry);
   await refresh();
+  scheduleAutomaticSync(600);
 }
 
 async function editEntry(entry) {
@@ -319,6 +321,7 @@ async function editEntry(entry) {
   await saveEditVersion(entry);
   await storeEntry({ ...entry, text: revised.trim(), updatedAt: Date.now() });
   await refresh();
+  scheduleAutomaticSync(600);
   showToast("Entry updated. Previous version saved in history.");
 }
 
@@ -326,6 +329,7 @@ async function deleteEntry(id) {
   if (!confirm("Delete this entry? This cannot be undone.")) return;
   await removeEntry(id);
   await refresh();
+  scheduleAutomaticSync(600);
   showToast("Entry deleted.");
 }
 
@@ -505,6 +509,10 @@ let currentUser = null;
 let encryptionKey = null;
 let vaultSalt = null;
 let cloudReady = false;
+let syncInProgress = false;
+let syncTimer = null;
+let lastSuccessfulSync = 0;
+const syncStatusEl = document.getElementById("syncStatus");
 
 const cloudEls = {
   summary: document.getElementById("cloudSummaryStatus"),
@@ -575,7 +583,8 @@ async function initSupabase() {
       // getSession() above handles the initial session; avoid racing a second restore.
       if (_event === "INITIAL_SESSION") return;
       currentUser = session?.user || null;
-      encryptionKey = null; vaultSalt = null; cloudReady = false;
+      encryptionKey = null; vaultSalt = null; cloudReady = false; clearTimeout(syncTimer);
+      syncStatusEl.textContent = "Automatic sync is inactive until encryption is unlocked.";
       updateAuthUI();
       if (currentUser) {
         cloudMessage("Signed in. Checking this device for a remembered encryption key…");
@@ -675,7 +684,9 @@ async function restoreRememberedKey() {
     cloudEls.remember.checked = true;
     cloudEls.forget.hidden = false;
     setVaultState("Encryption remembered and unlocked on this device.", true);
-    cloudMessage("This device is unlocked. You can sync whenever you're ready.");
+    cloudMessage("This device is unlocked. Automatic sync is enabled while the journal is open.");
+    startAutomaticSync();
+    scheduleAutomaticSync(700);
   } catch (error) {
     encryptionKey = null; vaultSalt = null; cloudReady = false;
     setVaultState("Encryption is locked on this device.", false);
@@ -754,8 +765,10 @@ async function unlockVault() {
     await rememberCurrentKey();
     setVaultState(cloudEls.remember.checked ? "Encryption remembered and unlocked on this device." : "Encryption unlocked for this session.", true);
     cloudMessage(cloudEls.remember.checked
-      ? "Encryption is ready and this device will remember it. Sync only when you are ready."
-      : "Encryption is ready for this session. Sync only when you are ready; the first sync will merge local and cloud entries.");
+      ? "Encryption is ready and this device will remember it. Automatic sync is enabled while the journal is open."
+      : "Encryption is ready for this session. Automatic sync is enabled until you close or reload this session.");
+    startAutomaticSync();
+    scheduleAutomaticSync(500);
   } catch (error) {
     console.error(error);
     cloudMessage(error.message || "Could not unlock encryption.");
@@ -793,10 +806,17 @@ async function fetchAllRemoteRows() {
   return rows;
 }
 
-async function syncNow() {
-  if (!currentUser || !cloudReady || !encryptionKey) { cloudMessage("Sign in and unlock encryption first."); return; }
+async function syncNow(options = {}) {
+  const quiet = options.quiet === true;
+  if (syncInProgress) return;
+  if (!currentUser || !cloudReady || !encryptionKey) {
+    if (!quiet) cloudMessage("Sign in and unlock encryption first.");
+    return;
+  }
+  syncInProgress = true;
   cloudEls.sync.disabled = true;
-  cloudMessage("Synchronising encrypted entries in both directions… Please keep this page open.");
+  syncStatusEl.textContent = "Syncing with your other devices…";
+  if (!quiet) cloudMessage("Synchronising encrypted entries in both directions… Please keep this page open.");
   try {
     const [localEntries, localTombstones, remoteRows] = await Promise.all([
       loadEntries(), loadTombstones(), fetchAllRemoteRows()
@@ -856,12 +876,20 @@ async function syncNow() {
       }
     }
     await refresh();
-    cloudMessage(`Sync complete: ${uploaded} uploaded, ${downloaded} downloaded, ${deleted} deletions enforced. ${unchanged} unchanged. Deletions take precedence and will not be restored by an older offline copy.`);
-    showToast("Journal synchronised.");
+    lastSuccessfulSync = Date.now();
+    syncStatusEl.textContent = `Last synced ${new Date(lastSuccessfulSync).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"})}. ${uploaded} uploaded · ${downloaded} downloaded · ${deleted} deletions checked.`;
+    if (!quiet) {
+      cloudMessage(`Sync complete: ${uploaded} uploaded, ${downloaded} downloaded, ${deleted} deletions enforced. ${unchanged} unchanged. Deletions take precedence and will not be restored by an older offline copy.`);
+      showToast("Journal synchronised.");
+    }
   } catch (error) {
     console.error("Sync error:", error);
-    cloudMessage(`Sync stopped: ${error.message || "unknown error"}. Your local journal has been retained.`);
-  } finally { cloudEls.sync.disabled = !cloudReady; }
+    syncStatusEl.textContent = `Sync issue: ${error.message || "unknown error"}. Local entries are safe; retrying automatically.`;
+    if (!quiet) cloudMessage(`Sync stopped: ${error.message || "unknown error"}. Your local journal has been retained.`);
+  } finally {
+    syncInProgress = false;
+    cloudEls.sync.disabled = !cloudReady;
+  }
 }
 
 function removeLocalOnly(id) {
@@ -877,6 +905,25 @@ function removeLocalOnly(id) {
     tx.onabort = () => reject(tx.error || new Error("Local deletion was interrupted."));
   });
 }
+function scheduleAutomaticSync(delay = 900) {
+  if (!cloudReady || !currentUser) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncNow({ quiet: true }), delay);
+}
+function startAutomaticSync() {
+  if (!cloudReady || !currentUser) return;
+  syncStatusEl.textContent = "Automatic sync is active. Checking every 15 seconds while this page is open.";
+  scheduleAutomaticSync(700);
+}
+window.addEventListener("online", () => scheduleAutomaticSync(300));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") scheduleAutomaticSync(250);
+});
+window.addEventListener("focus", () => scheduleAutomaticSync(250));
+setInterval(() => {
+  if (document.visibilityState === "visible" && navigator.onLine) scheduleAutomaticSync(100);
+}, 15000);
+
 async function upsertRemoteTombstone(id, timestamp) {
   const { error } = await supabaseClient.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: id, ciphertext: "", iv: "", updated_at: new Date(timestamp).toISOString(), deleted_at: new Date(timestamp).toISOString() });
   if (error) throw error;
@@ -950,7 +997,7 @@ async function showEditHistory(entry) {
       if (!confirm("Replace the current entry with this previous version? The current text will first be saved in history.")) return;
       await saveEditVersion(entry);
       await storeEntry({ ...entry, text: version.text, updatedAt: Date.now() });
-      await refresh(); panel.hidden=true; showToast("Previous version restored.");
+      await refresh(); panel.hidden=true; scheduleAutomaticSync(600); showToast("Previous version restored.");
     });
     card.append(label,text,restore); list.append(card);
   }
@@ -976,7 +1023,7 @@ async function showTrash() {
       const restored={ id:crypto.randomUUID(), text:item.text, createdAt:item.createdAt, updatedAt:Date.now() };
       await storeEntry(restored);
       await new Promise((resolve,reject)=>{const tx=db.transaction(TRASH,"readwrite");tx.objectStore(TRASH).delete(item.id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});
-      await refresh(); await showTrash(); showToast("Restored as a new entry.");
+      await refresh(); await showTrash(); scheduleAutomaticSync(600); showToast("Restored as a new entry.");
     });
     const purge=document.createElement("button"); purge.type="button"; purge.className="text-button"; purge.textContent="Remove from trash permanently";
     purge.addEventListener("click",async()=>{
@@ -1053,11 +1100,11 @@ document.getElementById("signIn").addEventListener("click", signIn);
 document.getElementById("signOut").addEventListener("click", async () => {
   const { error } = await supabaseClient.auth.signOut();
   if (error) { cloudMessage(error.message); return; }
-  currentUser = null; encryptionKey = null; cloudReady = false; updateAuthUI();
+  currentUser = null; encryptionKey = null; cloudReady = false; clearTimeout(syncTimer); syncStatusEl.textContent = "Automatic sync is inactive until encryption is unlocked."; updateAuthUI();
   cloudMessage("Signed out. Your local journal remains on this device.");
 });
 cloudEls.unlock.addEventListener("click", unlockVault);
-cloudEls.sync.addEventListener("click", syncNow);
+cloudEls.sync.addEventListener("click", () => syncNow({ quiet: false }));
 cloudEls.remember.addEventListener("change", async () => {
   if (!currentUser) return;
   if (encryptionKey && cloudReady) {

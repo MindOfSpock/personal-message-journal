@@ -71,3 +71,10 @@ V5.0 FOUNDATION UPDATE
 - Added local draft preservation, edit history and Trash. Restoring a trashed message creates a new entry ID so old deletion records remain authoritative.
 - Trash and edit history are currently device-local; they are included in encrypted backups but are not synchronised as separate features between devices.
 - Cloud sync schema is unchanged; no Supabase SQL changes are required for this foundation update.
+
+
+V5.2 changes:
+- Settings button moved into its own title row so it remains visible on mobile.
+- Automatic encrypted sync after unlock, on return/focus, when connection returns, and every 15 seconds while the page is visible.
+- Manual Sync now remains available. Remembered devices remember the encryption key; V5.2 additionally performs the sync automatically.
+- Automatic sync requires the journal page to be open and the device to be online. Background mobile browsers may pause timers; sync runs when you return to the app.

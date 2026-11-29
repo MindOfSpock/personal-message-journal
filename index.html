@@ -11,13 +11,12 @@
 <body>
   <main class="app">
     <header class="topbar">
-      <div><div class="eyebrow">YOUR PRIVATE SPACE</div><h1>Journal</h1></div>
+      <div class="brand-block"><div><div class="eyebrow">YOUR PRIVATE SPACE</div><h1>Journal</h1></div><button id="openSettings" class="button secondary settings-trigger" type="button" aria-expanded="false">Settings ⚙</button></div>
       <div class="top-actions">
         <button id="copyAll" class="button secondary" title="Copy all entries">Copy all</button>
         <button id="copyToday" class="button secondary" title="Copy today's entries">Copy today</button>
         <button id="copyByDate" class="button secondary" title="Copy entries by date">By date</button>
         <button id="exportTxt" class="icon-button" title="Export as text" aria-label="Export as text">↓</button>
-        <button id="openSettings" class="button secondary settings-trigger" type="button" aria-expanded="false">Settings ⚙</button>
       </div>
     </header>
 
@@ -26,7 +25,7 @@
     <details class="cloud-panel" id="cloudPanel">
       <summary><span>Cloud sync</span><span id="cloudSummaryStatus">Not connected</span></summary>
       <div class="cloud-content">
-        <p class="privacy-note">Your journal stays on this device unless you sign in, unlock encryption, and choose Sync. Entries are encrypted on this device before upload. Your encryption passphrase is never sent to Supabase.</p>
+        <p class="privacy-note">Your journal stays on this device unless you sign in and unlock encryption. Once unlocked, V5.2 checks for changes automatically while this page is open, when you return to it, and when your connection comes back. Entries are encrypted on this device before upload. Your encryption passphrase is never sent to Supabase.</p>
         <div id="authSignedOut" class="auth-grid">
           <label>Email <input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com"></label>
           <label>Password <input id="authPassword" type="password" autocomplete="current-password" placeholder="Account password"></label>
@@ -41,7 +40,7 @@
             <label class="remember-device-option"><input id="rememberDevice" type="checkbox"> Remember this device (keep the encryption key in this browser)</label>
             <button id="forgetDevice" class="text-button" type="button" hidden>Forget this device</button>
           </div>
-          <p id="vaultStatus" class="cloud-status">Encryption is locked.</p>
+          <p id="vaultStatus" class="cloud-status">Encryption is locked.</p><p id="syncStatus" class="cloud-status" role="status" aria-live="polite">Automatic sync is inactive until encryption is unlocked.</p>
         </div>
         <p id="cloudMessage" class="cloud-message" role="status" aria-live="polite">Sign in to enable encrypted cloud sync.</p>
         <p class="important-note"><strong>Keep your encryption passphrase safe.</strong> If you lose it, neither this app nor Supabase can recover the encrypted journal. Use Copy all or Export TXT regularly as a readable backup.</p>
