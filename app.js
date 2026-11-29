@@ -409,10 +409,10 @@ async function initSupabase() {
     let sdk = window.supabase;
     if (!sdk?.createClient) {
       try {
-        sdk = await loadSupabaseSdk("https://cdn.jsdelivr.net/npm/@supabaseClient/supabaseClient-js@2");
+        sdk = await loadSupabaseSdk("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2");
       } catch (firstError) {
         console.warn("Supabase CDN fallback:", firstError);
-        sdk = await loadSupabaseSdk("https://unpkg.com/@supabaseClient/supabaseClient-js@2");
+        sdk = await loadSupabaseSdk("https://unpkg.com/@supabase/supabase-js@2");
       }
     }
     supabaseClient = sdk.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
