@@ -17,6 +17,8 @@ const dateRangeStatus = document.getElementById("dateRangeStatus");
 let db;
 let entries = [];
 let toastTimer;
+let selectionMode = false;
+const selectedIds = new Set();
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -93,6 +95,7 @@ function render() {
   const query = searchInput.value.trim().toLocaleLowerCase();
   const visible = entries.filter(entry => entry.text.toLocaleLowerCase().includes(query));
   messagesEl.replaceChildren();
+  updateSelectionUI(visible);
 
   if (!visible.length) {
     const empty = document.createElement("div");
@@ -128,6 +131,23 @@ function render() {
     for (const entry of group.entries) {
       const bubble = document.createElement("article");
       bubble.className = "message";
+      if (selectedIds.has(entry.id)) bubble.classList.add("message-selected");
+      if (selectionMode) {
+        const selectLabel = document.createElement("label");
+        selectLabel.className = "message-select";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = selectedIds.has(entry.id);
+        checkbox.setAttribute("aria-label", "Select this message");
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) selectedIds.add(entry.id);
+          else selectedIds.delete(entry.id);
+          bubble.classList.toggle("message-selected", checkbox.checked);
+          updateSelectionUI(visible);
+        });
+        selectLabel.append(checkbox);
+        bubble.append(selectLabel);
+      }
       const content = document.createElement("div");
       content.textContent = entry.text;
       const meta = document.createElement("div");
@@ -136,15 +156,17 @@ function render() {
       time.textContent = timeString(new Date(entry.createdAt));
       const actions = document.createElement("span");
       actions.className = "message-actions";
-      const edit = document.createElement("button");
-      edit.textContent = "Edit";
-      edit.type = "button";
-      edit.addEventListener("click", () => editEntry(entry));
-      const remove = document.createElement("button");
-      remove.textContent = "Delete";
-      remove.type = "button";
-      remove.addEventListener("click", () => deleteEntry(entry.id));
-      actions.append(edit, remove);
+      if (!selectionMode) {
+        const edit = document.createElement("button");
+        edit.textContent = "Edit";
+        edit.type = "button";
+        edit.addEventListener("click", () => editEntry(entry));
+        const remove = document.createElement("button");
+        remove.textContent = "Delete";
+        remove.type = "button";
+        remove.addEventListener("click", () => deleteEntry(entry.id));
+        actions.append(edit, remove);
+      }
       meta.append(time, actions);
       bubble.append(content, meta);
       section.append(bubble);
@@ -153,6 +175,65 @@ function render() {
   }
 
   if (!query) messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function updateSelectionUI(visibleEntries = entries) {
+  const bar = document.getElementById("selectionBar");
+  const count = selectedIds.size;
+  bar.hidden = !selectionMode;
+  document.getElementById("selectionCount").textContent = `${count} selected`;
+  const visibleIds = visibleEntries.map(entry => entry.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedIds.has(id));
+  document.getElementById("selectVisible").textContent = allVisibleSelected ? "Deselect visible" : "Select visible";
+  document.getElementById("copySelected").disabled = count === 0;
+  document.getElementById("deleteSelected").disabled = count === 0;
+  document.getElementById("selectMode").textContent = selectionMode ? "Done" : "Select";
+}
+
+function toggleSelectionMode() {
+  selectionMode = !selectionMode;
+  if (!selectionMode) selectedIds.clear();
+  render();
+}
+
+function toggleVisibleSelection() {
+  const query = searchInput.value.trim().toLocaleLowerCase();
+  const visible = entries.filter(entry => entry.text.toLocaleLowerCase().includes(query));
+  const allSelected = visible.length > 0 && visible.every(entry => selectedIds.has(entry.id));
+  for (const entry of visible) {
+    if (allSelected) selectedIds.delete(entry.id);
+    else selectedIds.add(entry.id);
+  }
+  render();
+}
+
+async function copySelectedEntries() {
+  const chosen = entries.filter(entry => selectedIds.has(entry.id));
+  if (!chosen.length) return;
+  const ok = await writeClipboard(copyTextForSelection(chosen));
+  showToast(ok ? `${chosen.length} ${chosen.length === 1 ? "message" : "messages"} copied.` : "Copy was blocked by the browser.");
+}
+
+async function deleteSelectedEntries() {
+  const ids = [...selectedIds];
+  if (!ids.length) return;
+  if (!confirm(`Delete ${ids.length} selected ${ids.length === 1 ? "message" : "messages"}? This deletion will sync to your other devices.`)) return;
+  const timestamp = Date.now();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE, TOMBSTONES], "readwrite");
+    const entryStore = tx.objectStore(STORE);
+    const tombstoneStore = tx.objectStore(TOMBSTONES);
+    for (const id of ids) {
+      entryStore.delete(id);
+      tombstoneStore.put({ id, updatedAt: timestamp });
+    }
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("Deletion was interrupted."));
+  });
+  selectedIds.clear();
+  await refresh();
+  showToast(`${ids.length} ${ids.length === 1 ? "message" : "messages"} deleted.`);
 }
 
 async function refresh() {
@@ -339,6 +420,10 @@ dateTo.addEventListener("change", () => {
   if (dateFrom.value && dateTo.value < dateFrom.value) dateFrom.value = dateTo.value;
 });
 document.getElementById("exportTxt").addEventListener("click", exportText);
+document.getElementById("selectMode").addEventListener("click", toggleSelectionMode);
+document.getElementById("selectVisible").addEventListener("click", toggleVisibleSelection);
+document.getElementById("copySelected").addEventListener("click", copySelectedEntries);
+document.getElementById("deleteSelected").addEventListener("click", deleteSelectedEntries);
 
 
 // --- Optional encrypted Supabase sync ---
@@ -622,19 +707,35 @@ function saveTombstone(item) {
     tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
   });
 }
+async function fetchAllRemoteRows() {
+  const pageSize = 1000;
+  const rows = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabaseClient.from("journal_entries")
+      .select("entry_id,ciphertext,iv,updated_at,deleted_at")
+      .eq("user_id", currentUser.id)
+      .order("entry_id", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < pageSize) break;
+  }
+  return rows;
+}
+
 async function syncNow() {
   if (!currentUser || !cloudReady || !encryptionKey) { cloudMessage("Sign in and unlock encryption first."); return; }
   cloudEls.sync.disabled = true;
-  cloudMessage("Synchronising encrypted entries… Please keep this page open.");
+  cloudMessage("Synchronising encrypted entries in both directions… Please keep this page open.");
   try {
-    const [localEntries, localTombstones] = await Promise.all([loadEntries(), loadTombstones()]);
-    const { data: remoteRows, error } = await supabaseClient.from("journal_entries").select("entry_id,ciphertext,iv,updated_at,deleted_at").eq("user_id", currentUser.id);
-    if (error) throw error;
+    const [localEntries, localTombstones, remoteRows] = await Promise.all([
+      loadEntries(), loadTombstones(), fetchAllRemoteRows()
+    ]);
     const remote = new Map((remoteRows || []).filter(row => row.entry_id !== VAULT_CHECK_ID).map(row => [row.entry_id, row]));
     const localMap = new Map(localEntries.map(entry => [entry.id, entry]));
     const tombMap = new Map(localTombstones.map(item => [item.id, item]));
     const allIds = new Set([...localMap.keys(), ...tombMap.keys(), ...remote.keys()]);
-    let uploaded = 0, downloaded = 0, deleted = 0;
+    let uploaded = 0, downloaded = 0, deleted = 0, unchanged = 0;
 
     for (const id of allIds) {
       const local = localMap.get(id);
@@ -643,40 +744,56 @@ async function syncNow() {
       const localTime = local ? Number(local.updatedAt || local.createdAt) : -1;
       const tombTime = tomb ? Number(tomb.updatedAt) : -1;
       const remoteTime = remoteRow ? new Date(remoteRow.updated_at).getTime() : -1;
-      const localVersionTime = Math.max(localTime, tombTime);
+      const remoteDeleteTime = remoteRow?.deleted_at ? new Date(remoteRow.deleted_at).getTime() : -1;
 
-      if (remoteRow && remoteRow.deleted_at) {
-        const remoteDeleteTime = new Date(remoteRow.deleted_at).getTime();
-        if (remoteDeleteTime >= localVersionTime) {
-          if (local) await removeLocalOnly(id);
-          if (!tomb || tombTime < remoteDeleteTime) await saveTombstone({ id, updatedAt: remoteDeleteTime });
-          deleted++;
-          continue;
-        }
+      // Deletion is permanent for an entry ID. This deliberately takes
+      // precedence over edits on another device, avoiding resurrection
+      // caused by stale offline copies or device-clock differences.
+      if (tomb || remoteDeleteTime >= 0) {
+        const deletionTime = Math.max(tombTime, remoteDeleteTime, remoteTime, 0);
+        if (local) await removeLocalOnly(id);
+        if (!tomb || tombTime !== deletionTime) await saveTombstone({ id, updatedAt: deletionTime });
+        if (!remoteRow || remoteDeleteTime < deletionTime) {
+          await upsertRemoteTombstone(id, deletionTime);
+          uploaded++;
+        } else unchanged++;
+        deleted++;
+        continue;
       }
-      if (tomb && tombTime >= localTime && tombTime >= remoteTime) {
-        await upsertRemoteTombstone(id, tombTime); uploaded++; continue;
-      }
-      if (remoteRow && remoteTime > localVersionTime && !remoteRow.deleted_at) {
+
+      if (!local && remoteRow) {
         const decoded = await decryptPayload(remoteRow.ciphertext, remoteRow.iv);
-        if (!decoded || decoded.id !== id || typeof decoded.text !== "string") throw new Error("A cloud entry could not be validated. Sync stopped to protect your local data.");
+        if (!decoded || decoded.id !== id || typeof decoded.text !== "string") throw new Error(`Cloud entry ${id} could not be validated. Sync stopped to protect your local data.`);
         await storeEntry({ ...decoded, updatedAt: remoteTime });
         downloaded++;
-      } else if (local && localTime >= remoteTime) {
+      } else if (local && !remoteRow) {
         const encrypted = await encryptPayload({ id: local.id, text: local.text, createdAt: local.createdAt, updatedAt: localTime });
         const { error: upsertError } = await supabaseClient.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: id, ciphertext: encrypted.ciphertext, iv: encrypted.iv, updated_at: new Date(localTime).toISOString(), deleted_at: null });
         if (upsertError) throw upsertError;
         uploaded++;
+      } else if (local && remoteRow) {
+        if (remoteTime > localTime) {
+          const decoded = await decryptPayload(remoteRow.ciphertext, remoteRow.iv);
+          if (!decoded || decoded.id !== id || typeof decoded.text !== "string") throw new Error(`Cloud entry ${id} could not be validated. Sync stopped to protect your local data.`);
+          await storeEntry({ ...decoded, updatedAt: remoteTime });
+          downloaded++;
+        } else if (localTime > remoteTime) {
+          const encrypted = await encryptPayload({ id: local.id, text: local.text, createdAt: local.createdAt, updatedAt: localTime });
+          const { error: upsertError } = await supabaseClient.from("journal_entries").upsert({ user_id: currentUser.id, entry_id: id, ciphertext: encrypted.ciphertext, iv: encrypted.iv, updated_at: new Date(localTime).toISOString(), deleted_at: null });
+          if (upsertError) throw upsertError;
+          uploaded++;
+        } else unchanged++;
       }
     }
     await refresh();
-    cloudMessage(`Sync complete. ${uploaded} uploaded, ${downloaded} downloaded, ${deleted} deletion${deleted === 1 ? "" : "s"} applied. Your entries remain encrypted in the cloud.`);
-    showToast("Encrypted sync complete.");
+    cloudMessage(`Sync complete: ${uploaded} uploaded, ${downloaded} downloaded, ${deleted} deletions enforced. ${unchanged} unchanged. Deletions take precedence and will not be restored by an older offline copy.`);
+    showToast("Journal synchronised.");
   } catch (error) {
     console.error("Sync error:", error);
     cloudMessage(`Sync stopped: ${error.message || "unknown error"}. Your local journal has been retained.`);
   } finally { cloudEls.sync.disabled = !cloudReady; }
 }
+
 function removeLocalOnly(id) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite"); tx.objectStore(STORE).delete(id);

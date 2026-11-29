@@ -49,3 +49,11 @@ V4.2 — Remember this device
 - On later visits, the app verifies the remembered key against the cloud verification record before enabling sync.
 - Use “Forget this device” to remove the locally stored key. This does not delete cloud or journal entries.
 - Remembered keys are accessible to scripts running in this browser profile; use only on a device/browser profile you control and protect.
+
+
+V4.6 changes
+- Bidirectional sync now fetches all cloud rows in pages rather than relying on one response page.
+- Deletion tombstones take precedence over stale copies, preventing deleted messages from reappearing on another device.
+- Sync reports uploads, downloads, deletions and unchanged entries.
+- Added Select mode, select-visible, copy-selected and bulk-delete actions. Bulk deletions create syncable tombstones.
+- Existing IndexedDB stores and Supabase schema are retained; no SQL changes are required.
