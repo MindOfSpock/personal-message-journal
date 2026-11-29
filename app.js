@@ -924,6 +924,7 @@ function getEditHistory(entryId) {
   });
 }
 async function showEditHistory(entry) {
+  setSettingsOpen(true);
   const versions = await getEditHistory(entry.id);
   const panel = document.getElementById("historyPanel");
   const list = document.getElementById("historyList");
@@ -1092,3 +1093,41 @@ cloudEls.forget.addEventListener("click", async () => {
     showToast("Could not open journal storage in this browser.");
   }
 })();
+
+
+// V5.1 settings navigation and archive index
+function setSettingsOpen(open) {
+  document.getElementById("settingsView").hidden = !open;
+  document.getElementById("journalView").hidden = open;
+  const trigger = document.getElementById("openSettings");
+  trigger.setAttribute("aria-expanded", String(open));
+  if (open) window.scrollTo({ top: 0, behavior: "smooth" });
+}
+document.getElementById("openSettings").addEventListener("click", () => setSettingsOpen(true));
+document.getElementById("closeSettings").addEventListener("click", () => setSettingsOpen(false));
+document.getElementById("openHistoryBrowser").addEventListener("click", async () => {
+  const history = await readStoreAll(EDIT_HISTORY);
+  const list = document.getElementById("historyList");
+  list.replaceChildren();
+  if (!history.length) {
+    const empty = document.createElement("p"); empty.className = "archive-note";
+    empty.textContent = "No edit history has been saved on this device yet. Edit a message to create its first previous version.";
+    list.append(empty);
+  } else {
+    history.sort((a,b) => (b.savedAt||0) - (a.savedAt||0));
+    for (const version of history) {
+      const card = document.createElement("article"); card.className = "archive-card";
+      const label = document.createElement("strong"); label.textContent = `Saved ${new Date(version.savedAt).toLocaleString()}`;
+      const body = document.createElement("p"); body.textContent = version.text;
+      const open = document.createElement("button"); open.type = "button"; open.className = "button secondary"; open.textContent = "Open entry history";
+      open.addEventListener("click", async () => {
+        const entry = (await loadEntries()).find(item => item.id === version.entryId);
+        if (entry) await showEditHistory(entry);
+        else { showToast("The original entry is no longer on this device. This saved version remains in history and backup."); }
+      });
+      card.append(label, body, open); list.append(card);
+    }
+  }
+  document.getElementById("historyPanel").hidden = false;
+  document.getElementById("historyPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+});

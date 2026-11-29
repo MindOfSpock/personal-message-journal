@@ -17,9 +17,12 @@
         <button id="copyToday" class="button secondary" title="Copy today's entries">Copy today</button>
         <button id="copyByDate" class="button secondary" title="Copy entries by date">By date</button>
         <button id="exportTxt" class="icon-button" title="Export as text" aria-label="Export as text">↓</button>
+        <button id="openSettings" class="button secondary settings-trigger" type="button" aria-expanded="false">Settings ⚙</button>
       </div>
     </header>
 
+    <section id="settingsView" class="settings-view" hidden aria-label="Settings">
+      <div class="settings-heading"><div><div class="eyebrow">JOURNAL PREFERENCES</div><h2>Settings</h2><p>Cloud connection, backups and local archive tools.</p></div><button id="closeSettings" class="button secondary" type="button">Back to journal</button></div>
     <details class="cloud-panel" id="cloudPanel">
       <summary><span>Cloud sync</span><span id="cloudSummaryStatus">Not connected</span></summary>
       <div class="cloud-content">
@@ -54,6 +57,7 @@
           <button id="restoreBackup" class="button secondary" type="button">Restore backup</button>
           <input id="restoreBackupFile" type="file" accept=".pmjbackup,.json,application/json" hidden>
           <button id="openTrash" class="button secondary" type="button">Open Trash</button>
+          <button id="openHistoryBrowser" class="button secondary" type="button">Browse edit history</button>
         </div>
       </div>
     </details>
@@ -66,6 +70,8 @@
       <div id="historyList" class="archive-list"></div>
     </section>
 
+    </section>
+    <div id="journalView">
     <section class="toolbar" aria-label="Journal tools">
       <label class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search your entries…" autocomplete="off"></label>
       <button id="clearSearch" class="text-button" hidden>Clear</button>
@@ -87,6 +93,7 @@
     <form id="composer" class="composer"><textarea id="messageInput" rows="1" placeholder="Write a message…" aria-label="Write a message"></textarea><button id="sendButton" type="submit" aria-label="Send message" title="Send">↑</button><div class="composer-hint">Enter to send · Shift + Enter for a new line</div></form>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <footer>Stored on this device · Cloud sync is optional · No sender names</footer>
+    </div>
   </main>
   <script src="app.js"></script>
 </body>
