@@ -1,4 +1,4 @@
-const CACHE = "personal-message-journal-v5-2";
+const CACHE = "personal-message-journal-v5-3";
 const FILES = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.json", "./icons/icon-192.png", "./icons/icon-512.png"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)));

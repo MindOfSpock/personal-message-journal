@@ -16,6 +16,14 @@ const datePanel = document.getElementById("datePanel");
 const dateFrom = document.getElementById("dateFrom");
 const dateTo = document.getElementById("dateTo");
 const dateRangeStatus = document.getElementById("dateRangeStatus");
+const navigationPanel = document.getElementById("navigationPanel");
+const jumpDateInput = document.getElementById("jumpDate");
+const filterFromInput = document.getElementById("filterFrom");
+const filterToInput = document.getElementById("filterTo");
+let searchMatchIds = [];
+let activeMatchIndex = -1;
+let dateFilterFrom = "";
+let dateFilterTo = "";
 
 let db;
 let entries = [];
@@ -114,77 +122,105 @@ function showToast(message) {
 
 function render() {
   const query = searchInput.value.trim().toLocaleLowerCase();
-  const visible = entries.filter(entry => entry.text.toLocaleLowerCase().includes(query));
+  const visible = entries.filter(entry => {
+    const date = dateKey(new Date(entry.createdAt));
+    const textMatch = !query || entry.text.toLocaleLowerCase().includes(query);
+    const fromMatch = !dateFilterFrom || date >= dateFilterFrom;
+    const toMatch = !dateFilterTo || date <= dateFilterTo;
+    return textMatch && fromMatch && toMatch;
+  });
+  searchMatchIds = query ? visible.map(entry => entry.id) : [];
+  if (activeMatchIndex >= searchMatchIds.length) activeMatchIndex = searchMatchIds.length - 1;
+  updateSearchControls();
   messagesEl.replaceChildren();
   updateSelectionUI(visible);
 
   if (!visible.length) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    const mark = document.createElement("div");
-    mark.className = "empty-mark";
-    mark.textContent = query ? "⌕" : "✳";
-    const heading = document.createElement("h2");
-    heading.textContent = query ? "No matching entries." : "Your journal starts here.";
-    const paragraph = document.createElement("p");
-    paragraph.textContent = query ? "Try another word or clear your search." : "Write a thought, record what happened, or leave yourself a note.";
-    empty.append(mark, heading, paragraph);
-    messagesEl.append(empty);
-    return;
+    const mark = document.createElement("div"); mark.className = "empty-mark"; mark.textContent = query ? "⌕" : "✳";
+    const heading = document.createElement("h2"); heading.textContent = query ? "No matching entries." : "Your journal starts here.";
+    const paragraph = document.createElement("p"); paragraph.textContent = query ? "Try another word, change the date filter, or clear your search." : "Write a thought, record what happened, or leave yourself a note.";
+    empty.append(mark, heading, paragraph); messagesEl.append(empty); return;
   }
 
   const groups = new Map();
   for (const entry of visible) {
-    const date = new Date(entry.createdAt);
-    const key = dateKey(date);
+    const date = new Date(entry.createdAt); const key = dateKey(date);
     if (!groups.has(key)) groups.set(key, { date, entries: [] });
     groups.get(key).entries.push(entry);
   }
-
-  for (const group of groups.values()) {
-    const section = document.createElement("section");
-    section.className = "day-group";
-    const heading = document.createElement("div");
-    heading.className = "day-heading";
-    heading.textContent = `${dateNumeric(group.date)} · ${dateReadable(group.date)}`;
-    section.append(heading);
-
+  for (const [key, group] of groups) {
+    const section = document.createElement("section"); section.className = "day-group";
+    const heading = document.createElement("div"); heading.className = "day-heading"; heading.dataset.date = key;
+    heading.textContent = `${dateNumeric(group.date)} · ${dateReadable(group.date)}`; section.append(heading);
     for (const entry of group.entries) {
-      const bubble = document.createElement("article");
-      bubble.className = "message";
+      const bubble = document.createElement("article"); bubble.className = "message"; bubble.dataset.entryId = entry.id;
       if (selectedIds.has(entry.id)) bubble.classList.add("message-selected");
+      if (query && entry.text.toLocaleLowerCase().includes(query)) bubble.classList.add("search-match");
       attachMessageSelection(bubble, entry, visible);
       const content = document.createElement("div");
-      content.textContent = entry.text;
-      const meta = document.createElement("div");
-      meta.className = "message-time";
-      const time = document.createElement("span");
-      time.textContent = timeString(new Date(entry.createdAt));
-      const actions = document.createElement("span");
-      actions.className = "message-actions";
+      if (query) appendHighlightedText(content, entry.text, query); else content.textContent = entry.text;
+      const meta = document.createElement("div"); meta.className = "message-time";
+      const time = document.createElement("span"); time.textContent = timeString(new Date(entry.createdAt));
+      const actions = document.createElement("span"); actions.className = "message-actions";
       if (!selectionMode) {
-        const edit = document.createElement("button");
-        edit.textContent = "Edit";
-        edit.type = "button";
-        edit.addEventListener("click", () => editEntry(entry));
-        const history = document.createElement("button");
-        history.textContent = "History";
-        history.type = "button";
-        history.addEventListener("click", () => showEditHistory(entry));
-        const remove = document.createElement("button");
-        remove.textContent = "Delete";
-        remove.type = "button";
-        remove.addEventListener("click", () => deleteEntry(entry.id));
+        const edit = document.createElement("button"); edit.textContent = "Edit"; edit.type = "button"; edit.addEventListener("click", () => editEntry(entry));
+        const history = document.createElement("button"); history.textContent = "History"; history.type = "button"; history.addEventListener("click", () => showEditHistory(entry));
+        const remove = document.createElement("button"); remove.textContent = "Delete"; remove.type = "button"; remove.addEventListener("click", () => deleteEntry(entry.id));
         actions.append(edit, history, remove);
       }
-      meta.append(time, actions);
-      bubble.append(content, meta);
-      section.append(bubble);
+      meta.append(time, actions); bubble.append(content, meta); section.append(bubble);
     }
     messagesEl.append(section);
   }
+  if (!query && !dateFilterFrom && !dateFilterTo) messagesEl.scrollTop = messagesEl.scrollHeight;
+}
 
-  if (!query) messagesEl.scrollTop = messagesEl.scrollHeight;
+function appendHighlightedText(container, text, query) {
+  const lower = text.toLocaleLowerCase(); let cursor = 0; let index;
+  while ((index = lower.indexOf(query, cursor)) !== -1) {
+    container.append(document.createTextNode(text.slice(cursor, index)));
+    const mark = document.createElement("mark"); mark.className = "search-highlight"; mark.textContent = text.slice(index, index + query.length); container.append(mark);
+    cursor = index + query.length;
+  }
+  container.append(document.createTextNode(text.slice(cursor)));
+}
+
+function updateSearchControls() {
+  const count = document.getElementById("searchCount");
+  const previous = document.getElementById("previousMatch");
+  const next = document.getElementById("nextMatch");
+  const hasQuery = !!searchInput.value.trim();
+  count.textContent = hasQuery ? `${searchMatchIds.length} ${searchMatchIds.length === 1 ? "match" : "matches"}` : "";
+  previous.hidden = next.hidden = !hasQuery || searchMatchIds.length === 0;
+  previous.disabled = next.disabled = searchMatchIds.length === 0;
+}
+
+function navigateSearchMatch(direction) {
+  if (!searchMatchIds.length) return;
+  if (activeMatchIndex < 0) activeMatchIndex = direction > 0 ? -1 : 0;
+  activeMatchIndex = (activeMatchIndex + direction + searchMatchIds.length) % searchMatchIds.length;
+  const id = searchMatchIds[activeMatchIndex];
+  const target = [...messagesEl.querySelectorAll(".message")].find(node => node.dataset.entryId === id);
+  if (target) {
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.add("active-search-match");
+    setTimeout(() => target.classList.remove("active-search-match"), 1100);
+    document.getElementById("searchCount").textContent = `${activeMatchIndex + 1} of ${searchMatchIds.length}`;
+  }
+}
+
+function jumpToDate() {
+  const value = jumpDateInput.value;
+  if (!value) return;
+  dateFilterFrom = dateFilterTo = "";
+  filterFromInput.value = filterToInput.value = "";
+  searchInput.value = ""; clearSearch.hidden = true;
+  render();
+  const heading = messagesEl.querySelector(`.day-heading[data-date="${value}"]`);
+  if (heading) { heading.scrollIntoView({ behavior: "smooth", block: "start" }); document.getElementById("navigationStatus").textContent = "Showing that day."; }
+  else document.getElementById("navigationStatus").textContent = "No entries on that day.";
 }
 
 function updateSelectionUI(visibleEntries = entries) {
@@ -474,12 +510,33 @@ input.addEventListener("input", () => {
 });
 searchInput.addEventListener("input", () => {
   clearSearch.hidden = !searchInput.value;
+  activeMatchIndex = -1;
   render();
 });
 clearSearch.addEventListener("click", () => {
   searchInput.value = "";
   clearSearch.hidden = true;
+  activeMatchIndex = -1;
   render();
+});
+document.getElementById("previousMatch").addEventListener("click", () => navigateSearchMatch(-1));
+document.getElementById("nextMatch").addEventListener("click", () => navigateSearchMatch(1));
+document.getElementById("toggleDateFilter").addEventListener("click", () => {
+  navigationPanel.hidden = !navigationPanel.hidden;
+  document.getElementById("toggleDateFilter").setAttribute("aria-expanded", String(!navigationPanel.hidden));
+});
+document.getElementById("closeNavigationPanel").addEventListener("click", () => {
+  navigationPanel.hidden = true; document.getElementById("toggleDateFilter").setAttribute("aria-expanded", "false");
+});
+jumpDateInput.addEventListener("change", jumpToDate);
+document.getElementById("applyDateFilter").addEventListener("click", () => {
+  dateFilterFrom = filterFromInput.value; dateFilterTo = filterToInput.value;
+  if (dateFilterFrom && dateFilterTo && dateFilterTo < dateFilterFrom) { showToast("End date must be on or after start date."); return; }
+  render(); document.getElementById("navigationStatus").textContent = `${searchMatchIds.length || entries.filter(e => (!dateFilterFrom || dateKey(new Date(e.createdAt)) >= dateFilterFrom) && (!dateFilterTo || dateKey(new Date(e.createdAt)) <= dateFilterTo)).length} entries in view.`;
+});
+document.getElementById("clearDateFilter").addEventListener("click", () => {
+  dateFilterFrom = dateFilterTo = ""; filterFromInput.value = filterToInput.value = ""; render();
+  document.getElementById("navigationStatus").textContent = "Date filter cleared.";
 });
 document.getElementById("copyAll").addEventListener("click", copyAll);
 document.getElementById("copyToday").addEventListener("click", copyToday);

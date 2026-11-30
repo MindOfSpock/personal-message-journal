@@ -25,7 +25,7 @@
     <details class="cloud-panel" id="cloudPanel">
       <summary><span>Cloud sync</span><span id="cloudSummaryStatus">Not connected</span></summary>
       <div class="cloud-content">
-        <p class="privacy-note">Your journal stays on this device unless you sign in and unlock encryption. Once unlocked, V5.2 checks for changes automatically while this page is open, when you return to it, and when your connection comes back. Entries are encrypted on this device before upload. Your encryption passphrase is never sent to Supabase.</p>
+        <p class="privacy-note">Your journal stays on this device unless you sign in and unlock encryption. Once unlocked, V5.3 checks for changes automatically while this page is open, when you return to it, and when your connection comes back. Entries are encrypted on this device before upload. Your encryption passphrase is never sent to Supabase.</p>
         <div id="authSignedOut" class="auth-grid">
           <label>Email <input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com"></label>
           <label>Password <input id="authPassword" type="password" autocomplete="current-password" placeholder="Account password"></label>
@@ -73,9 +73,18 @@
     <div id="journalView">
     <section class="toolbar" aria-label="Journal tools">
       <label class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search your entries…" autocomplete="off"></label>
+      <span id="searchCount" class="search-count" aria-live="polite"></span>
+      <button id="previousMatch" class="icon-button small-nav" type="button" title="Previous match" aria-label="Previous match" hidden>↑</button>
+      <button id="nextMatch" class="icon-button small-nav" type="button" title="Next match" aria-label="Next match" hidden>↓</button>
       <button id="clearSearch" class="text-button" hidden>Clear</button>
+      <button id="toggleDateFilter" class="button secondary" type="button" aria-expanded="false">Dates</button>
     </section>
 
+    <section id="navigationPanel" class="date-panel navigation-panel" hidden aria-label="Date navigation and filtering">
+      <div class="date-panel-heading"><div><strong>Find entries by date</strong><p>Jump directly to a day or narrow the journal to a date range.</p></div><button id="closeNavigationPanel" class="close-button" type="button" aria-label="Close">×</button></div>
+      <div class="date-fields"><label>Jump to day <input id="jumpDate" type="date"></label><label>From <input id="filterFrom" type="date"></label><label>To <input id="filterTo" type="date"></label></div>
+      <div class="date-panel-actions"><button id="applyDateFilter" class="button primary" type="button">Apply date filter</button><button id="clearDateFilter" class="button secondary" type="button">Clear date filter</button><span id="navigationStatus" class="date-range-status"></span></div>
+    </section>
     <section id="datePanel" class="date-panel" hidden aria-label="Copy entries by date">
       <div class="date-panel-heading"><div><strong>Copy entries by date</strong><p>Choose one day or a date range. Both dates are included.</p></div><button id="closeDatePanel" class="close-button" type="button" aria-label="Close">×</button></div>
       <div class="date-fields"><label>From <input id="dateFrom" type="date"></label><label>To <input id="dateTo" type="date"></label></div>

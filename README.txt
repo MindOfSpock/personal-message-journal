@@ -78,3 +78,11 @@ V5.2 changes:
 - Automatic encrypted sync after unlock, on return/focus, when connection returns, and every 15 seconds while the page is visible.
 - Manual Sync now remains available. Remembered devices remember the encryption key; V5.2 additionally performs the sync automatically.
 - Automatic sync requires the journal page to be open and the device to be online. Background mobile browsers may pause timers; sync runs when you return to the app.
+
+
+V5.3 changes:
+- Added a Dates panel with jump-to-day navigation and an optional date-range filter.
+- Added search-result counts and previous/next match navigation.
+- Search terms are highlighted safely in message text (rendered as text nodes, not HTML).
+- Date filtering and text search can be used together. Clearing the date filter restores the full date range.
+- No database schema or Supabase changes. Existing IndexedDB stores, entries, tombstones and remembered keys are preserved.
